@@ -1,6 +1,8 @@
 using System.CodeDom.Compiler;
 using System.Collections.Immutable;
 using System.Text;
+using Cutout.Exceptions;
+using Firebreak;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -19,6 +21,26 @@ namespace Cutout;
 #pragma warning restore RS1038
 public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 {
+#pragma warning disable RS2008
+    private static readonly DiagnosticDescriptor TemplateParseError = new DiagnosticDescriptor(
+        "CUTOUT001",
+        "Template parsing error",
+        "Failed to parse template for {0}: {1}",
+        "Cutout",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    private static readonly DiagnosticDescriptor TemplateRenderError = new DiagnosticDescriptor(
+        "CUTOUT002",
+        "Template rendering error",
+        "Failed to render template for {0}: {1}",
+        "Cutout",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+#pragma warning restore RS2008
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -29,14 +51,15 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             ctx.AddSource("RenderUtilities.g", EmbeddedFiles.RenderUtilities_Source);
         });
 
-        // attribute-based template methods
         var attributeTemplateProvider = context.SyntaxProvider.ForAttributeWithMetadataName(
             "Cutout.TemplateAttribute",
             IsTemplateMethod,
             BuildTemplateDetails
         );
 
-        context.RegisterSourceOutput(attributeTemplateProvider, GenerateTemplate);
+        var attributeTemplates = attributeTemplateProvider;
+
+        context.RegisterSourceOutput(attributeTemplates, GenerateTemplate);
 
         // external config-based template methods
         var embeddedFiles = context.AdditionalTextsProvider.Select((file, _) => file).Collect();
@@ -49,12 +72,12 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             )
             .Collect();
 
-        var fileTemplateProvider = embeddedFiles
+        var fileTemplates = embeddedFiles
             .Combine(configProvider)
             .Combine(fileTemplateAttributeProvider)
             .SelectMany(BuildTemplateDetailsFromFile);
 
-        context.RegisterSourceOutput(fileTemplateProvider, GenerateTemplate);
+        context.RegisterSourceOutput(fileTemplates, GenerateTemplate);
     }
 
     private static bool IsTemplateMethod(SyntaxNode syntax, CancellationToken token)
@@ -71,7 +94,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             );
     }
 
-    private static IEnumerable<TemplateMethodDetails> BuildTemplateDetailsFromFile(
+    private static IEnumerable<Result<TemplateMethodDetails>> BuildTemplateDetailsFromFile(
         (
             (ImmutableArray<AdditionalText> Files, AnalyzerConfigOptionsProvider Options) Static,
             ImmutableArray<GeneratorAttributeSyntaxContext> Methods
@@ -125,34 +148,60 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var details = BuildTemplateDetailsFromSyntax(
-                methodContext.semanticModel,
-                methodContext.methodDeclarationSyntax,
-                methodContext.methodSymbol,
-                templateText
-            );
-            yield return details;
+            // Firebreak POC: per-file failures become Err values, located at the
+            // method declaration — a broken file template never takes down the lane.
+            Result<TemplateMethodDetails> entry;
+            try
+            {
+                entry = BuildTemplateDetailsFromSyntax(
+                    methodContext.semanticModel,
+                    methodContext.methodDeclarationSyntax,
+                    methodContext.methodSymbol,
+                    templateText
+                );
+            }
+            catch (Exception ex)
+            {
+                entry = FirebreakPipeline.Err<TemplateMethodDetails>(
+                    GenerationError.FromException(
+                        TemplateParseError,
+                        ex,
+                        methodContext.methodDeclarationSyntax
+                    )
+                );
+            }
+
+            yield return entry;
         }
     }
 
-    private static TemplateMethodDetails BuildTemplateDetails(
+    private static Result<TemplateMethodDetails> BuildTemplateDetails(
         GeneratorAttributeSyntaxContext ctx,
         CancellationToken token
     )
     {
-        var methodDeclarationSyntax = (MethodDeclarationSyntax)ctx.TargetNode;
+        try
+        {
+            var methodDeclarationSyntax = (MethodDeclarationSyntax)ctx.TargetNode;
 
-        var methodSymbol = ctx.SemanticModel.GetDeclaredSymbol(
-            methodDeclarationSyntax,
-            cancellationToken: token
-        )!;
+            var methodSymbol = ctx.SemanticModel.GetDeclaredSymbol(
+                methodDeclarationSyntax,
+                cancellationToken: token
+            )!;
 
-        return BuildTemplateDetailsFromSyntax(
-            ctx.SemanticModel,
-            methodDeclarationSyntax,
-            methodSymbol,
-            template: null
-        );
+            return BuildTemplateDetailsFromSyntax(
+                ctx.SemanticModel,
+                methodDeclarationSyntax,
+                methodSymbol,
+                template: null
+            );
+        }
+        catch (Exception ex)
+        {
+            return FirebreakPipeline.Err<TemplateMethodDetails>(
+                GenerationError.FromException(TemplateParseError, ex, ctx.TargetNode)
+            );
+        }
     }
 
     private static TemplateMethodDetails BuildTemplateDetailsFromSyntax(
@@ -200,51 +249,68 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 
     private static void GenerateTemplate(
         SourceProductionContext context,
-        TemplateMethodDetails details
+        Result<TemplateMethodDetails> result
     )
     {
-        try
+        context.ReportDiagnostics(result);
+
+        if (result is Err<TemplateMethodDetails>)
         {
-            _ = details.AttributeDetails.Syntaxes;
-        }
-        catch (Exception ex)
-        {
-            context.ReportDiagnostic(
-                Diagnostic.Create(
-                    new DiagnosticDescriptor(
-                        "CUTOUT001",
-                        "Template parsing error",
-                        $"Failed to parse template for {details.ClassDetails.Name}.{details.MethodDetails.Name}: {ex.Message}",
-                        "Cutout",
-                        DiagnosticSeverity.Error,
-                        isEnabledByDefault: true
-                    ),
-                    details.MethodDetails.MethodSymbol.Locations.FirstOrDefault() ?? Location.None
-                )
-            );
             return;
         }
 
-        using (var writer = new StringWriter())
-        {
-            var indentedWriter = new IndentedTextWriter(writer, "    ");
+        var details = ((Ok<TemplateMethodDetails>)result).Value;
 
-            WriteTemplateMethod(indentedWriter, details, includeWhitespaceReceiver: false);
-            context.AddSource(
-                $"{details.ClassDetails.Name}.{details.MethodDetails.Name}.g.cs",
-                SourceText.From(writer.ToString(), Encoding.UTF8)
-            );
+        var rendered = FirebreakPipeline.Capture(
+            () => RenderTemplateOutputs(details),
+            details.MethodDetails.MethodDeclaration,
+            TemplateRenderError
+        );
+
+        if (rendered is Ok<ImmutableArray<GeneratedSource>> ok)
+        {
+            foreach (var output in ok.Value)
+            {
+                context.AddSource(output.HintName, SourceText.From(output.Content, Encoding.UTF8));
+            }
         }
+        else if (rendered is Err<ImmutableArray<GeneratedSource>> error)
+        {
+            foreach (var diagnostic in error.ToDiagnostics())
+            {
+                context.ReportDiagnostic(diagnostic);
+            }
+        }
+    }
 
+    private sealed record GeneratedSource(string HintName, string Content);
+
+    private static ImmutableArray<GeneratedSource> RenderTemplateOutputs(
+        TemplateMethodDetails details
+    )
+    {
+        var outputs = new GeneratedSource[]
+        {
+            RenderTemplateMethod(details, includeWhitespaceReceiver: false, hintSuffix: ".g.cs"),
+            RenderTemplateMethod(details, includeWhitespaceReceiver: true, hintSuffix: ".wsr.g.cs"),
+        };
+
+        return outputs.ToImmutableArray();
+    }
+
+    private static GeneratedSource RenderTemplateMethod(
+        TemplateMethodDetails details,
+        bool includeWhitespaceReceiver,
+        string hintSuffix
+    )
+    {
         using (var writer = new StringWriter())
         {
             var indentedWriter = new IndentedTextWriter(writer, "    ");
-
-            WriteTemplateMethod(indentedWriter, details, includeWhitespaceReceiver: true);
-
-            context.AddSource(
-                $"{details.ClassDetails.Name}.{details.MethodDetails.Name}.wsr.g.cs",
-                SourceText.From(writer.ToString(), Encoding.UTF8)
+            WriteTemplateMethod(indentedWriter, details, includeWhitespaceReceiver);
+            return new GeneratedSource(
+                $"{details.ClassDetails.Name}.{details.MethodDetails.Name}{hintSuffix}",
+                writer.ToString()
             );
         }
     }
