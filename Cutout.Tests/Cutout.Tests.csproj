@@ -28,6 +28,17 @@
       ReferenceOutputAssembly="true"
       Condition="$(BuiltInMonoRepo) == 'true'"
     />
+    <!--
+      Cutout keeps Firebreak private, so it is not a transitive dependency of the
+      generator package. The tests build the driver in process, which means the
+      assembly has to be in the test output folder as well.
+    -->
+    <PackageReference
+      Include="Firebreak"
+      PrivateAssets="all"
+      IncludeAssets="runtime"
+      Condition="$(BuiltInMonoRepo) != 'true'"
+    />
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="test-template.md" />

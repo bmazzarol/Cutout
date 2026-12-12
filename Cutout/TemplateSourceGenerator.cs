@@ -20,6 +20,8 @@ namespace Cutout;
 #pragma warning restore RS1038
 public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 {
+    private const string DiagnosticCategory = "Cutout";
+
     /// <summary>
     /// The template could not be lexed or parsed.
     /// </summary>
@@ -27,7 +29,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         "CUTOUT001",
         "Template parsing error",
         "Failed to parse the template for {0}.{1}: {2}",
-        "Cutout",
+        DiagnosticCategory,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
@@ -41,7 +43,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             "CUTOUT002",
             "Template attribute error",
             "The template attribute is not usable: {0}",
-            "Cutout",
+            DiagnosticCategory,
             DiagnosticSeverity.Error,
             isEnabledByDefault: true
         );
@@ -53,7 +55,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         "CUTOUT003",
         "Template method resolution error",
         "Could not resolve the method behind the template attribute",
-        "Cutout",
+        DiagnosticCategory,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
@@ -65,7 +67,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         "CUTOUT004",
         "Generator failure",
         "The Cutout generator failed while rendering {0}.{1}: {2}",
-        "Cutout",
+        DiagnosticCategory,
         DiagnosticSeverity.Error,
         isEnabledByDefault: true
     );
@@ -153,11 +155,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var ns = NamespaceOf(methodSymbol);
-            var @class = methodSymbol.ContainingType.Name;
-            var fullName = ns is null
-                ? $"{@class}.{methodSymbol.Name}"
-                : $"{ns}.{@class}.{methodSymbol.Name}";
+            var fullName = FullNameOf(methodSymbol);
             methodLookup.Add(fullName, (context.SemanticModel, mds, methodSymbol));
         }
 
@@ -262,14 +260,21 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             ));
     }
 
+    private static string FullNameOf(ISymbol methodSymbol)
+    {
+        var ns = NamespaceOf(methodSymbol);
+        return ns is null
+            ? $"{methodSymbol.ContainingType.Name}.{methodSymbol.Name}"
+            : $"{ns}.{methodSymbol.ContainingType.Name}.{methodSymbol.Name}";
+    }
+
     private static string? NamespaceOf(ISymbol symbol)
     {
         // Roslyn renders the global namespace as "<global namespace>", which is not
         // valid C#, so templates declared at the top level are emitted unnamespaced.
-        var namespaceSymbol = symbol.ContainingNamespace;
-        return namespaceSymbol is null || namespaceSymbol.IsGlobalNamespace
-            ? null
-            : namespaceSymbol.ToDisplayString();
+        return symbol.ContainingNamespace is { IsGlobalNamespace: false } namespaceSymbol
+            ? namespaceSymbol.ToDisplayString()
+            : null;
     }
 
     private static Result<TemplateAttributeParts> ReadTemplateParts(
