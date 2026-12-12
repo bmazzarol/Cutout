@@ -119,8 +119,12 @@ public sealed partial class TemplateSourceGenerator
         }
 
         writer.WriteLine();
-        writer.Write("namespace ");
-        writer.Write(model.Namespace);
-        writer.WriteLine(";");
+        if (!string.IsNullOrEmpty(model.Namespace))
+        {
+            writer.Write("namespace ");
+            writer.Write(model.Namespace);
+            writer.WriteLine(";");
+            writer.WriteLine();
+        }
     }
 }

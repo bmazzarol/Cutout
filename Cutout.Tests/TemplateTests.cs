@@ -236,7 +236,7 @@ public class TemplateTests
             {
                 if (string.Equals(key, "template_method", StringComparison.Ordinal))
                 {
-                    value = "<global namespace>.Test.TestWithFileTemplate";
+                    value = "Test.TestWithFileTemplate";
                     return true;
                 }
 

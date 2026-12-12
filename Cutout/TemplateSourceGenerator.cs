@@ -153,9 +153,11 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var ns = methodSymbol.ContainingNamespace?.ToDisplayString();
+            var ns = NamespaceOf(methodSymbol);
             var @class = methodSymbol.ContainingType.Name;
-            var fullName = $"{ns}.{@class}.{methodSymbol.Name}";
+            var fullName = ns is null
+                ? $"{@class}.{methodSymbol.Name}"
+                : $"{ns}.{@class}.{methodSymbol.Name}";
             methodLookup.Add(fullName, (context.SemanticModel, mds, methodSymbol));
         }
 
@@ -252,12 +254,22 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 token
             )
             .Map(attributeDetails => new TemplateMethodDetails(
-                Namespace: methodSymbol.ContainingNamespace?.ToDisplayString(),
+                Namespace: NamespaceOf(methodSymbol),
                 Usings: usings,
                 ClassDetails: classDetails,
                 MethodDetails: methodDetails,
                 AttributeDetails: attributeDetails
             ));
+    }
+
+    private static string? NamespaceOf(ISymbol symbol)
+    {
+        // Roslyn renders the global namespace as "<global namespace>", which is not
+        // valid C#, so templates declared at the top level are emitted unnamespaced.
+        var namespaceSymbol = symbol.ContainingNamespace;
+        return namespaceSymbol is null || namespaceSymbol.IsGlobalNamespace
+            ? null
+            : namespaceSymbol.ToDisplayString();
     }
 
     private static Result<TemplateAttributeParts> ReadTemplateParts(
