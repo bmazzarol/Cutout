@@ -118,3 +118,32 @@ The syntax is like so,
 ```liquid
 {% call MyFunction(1, 2, 3) %}
 ```
+
+## Templates in another file
+
+A long template reads better in its own file. Decorate the method with
+`[Cutout.FileTemplate]`, add the file as an `AdditionalFiles` item, and tell
+Cutout which method the file belongs to in `.editorconfig`:
+
+```ini
+[Templates/Greet.txt]
+template_method = Templates.Greet
+```
+
+A file that names a method nothing is decorated with is an error (CUTOUT005),
+and a decorated method no file names is a warning (CUTOUT006). Cutout reports
+both instead of quietly generating nothing.
+
+## Diagnostics
+
+| Rule | Meaning |
+| --- | --- |
+| CUTOUT001 | the template could not be lexed or parsed |
+| CUTOUT002 | the template attribute has no usable argument |
+| CUTOUT003 | the method behind the attribute could not be resolved |
+| CUTOUT004 | a generator stage threw |
+| CUTOUT005 | a template file names a method that does not exist |
+| CUTOUT006 | a decorated method has no template file |
+
+Cutout carries its result pipeline, `Firebreak.dll`, inside
+`analyzers/dotnet/cs/`, so a consumer needs only the `Cutout` package.
