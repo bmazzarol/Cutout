@@ -32,5 +32,6 @@ With `product.Tags` set to `["awesome", "shoes", "cool"]` the builder contains,
 3. cool
 ```
 
-The newline that ends each body line is kept, so every tag lands on its own line.
-Use `{%- ... -%}` when the whitespace around a tag should be removed.
+The newline that ends each body line is kept, so every tag lands on its own
+line. Use `{%- ... -%}` when every whitespace and newline around a tag should
+be removed.

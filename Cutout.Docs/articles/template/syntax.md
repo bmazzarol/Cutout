@@ -45,6 +45,12 @@ Cutout supports whitespace control similar to
 * The same applies to output tags: `{{ ... }}`, `{{- ... }}`, `{{ ... -}}`,
   `{{- ... -}}`.
 
+Trimming is greedy. A `-` removes every whitespace and newline token touching
+the tag on that side, so `{% end -%}` sitting in front of a blank line removes
+the blank line too, and a `-%}` in front of an indented block removes the
+indentation as well as the newline. Where the newline and the indentation
+should survive, leave the `-` off and keep the blank line in the template.
+
 This controls the formatting of the generated code, which is what keeps the
 indentation of the output correct.
 
