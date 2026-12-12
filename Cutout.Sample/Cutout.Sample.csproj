@@ -10,6 +10,16 @@
       OutputItemType="Analyzer"
       ReferenceOutputAssembly="false"
     />
+    <!--
+      The generator depends on Firebreak, and the compiler needs that assembly
+      to load the generator.
+    -->
+    <ProjectReference
+      Include="..\..\Firebreak\src\Firebreak\Firebreak.csproj"
+      OutputItemType="Analyzer"
+      ReferenceOutputAssembly="false"
+      Condition="$(BuiltInMonoRepo) == 'true'"
+    />
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="SampleTemplate.cs.liquid" />

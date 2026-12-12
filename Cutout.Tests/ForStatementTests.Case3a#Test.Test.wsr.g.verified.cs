@@ -6,7 +6,6 @@ using Cutout;
 using System.Diagnostics.CodeAnalysis;
 using System;
 
-namespace <global namespace>;
 
 internal static partial class Test
 {

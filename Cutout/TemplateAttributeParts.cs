@@ -1,5 +1,8 @@
-﻿using System.Diagnostics.CodeAnalysis;
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using Firebreak;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
 
 namespace Cutout;
 
@@ -7,41 +10,41 @@ internal sealed record TemplateAttributeParts
 {
     public string? Template { get; }
 
-    private readonly Lazy<SyntaxList> _syntaxes;
+    private readonly SyntaxList _syntaxes;
 
-    internal SyntaxList Syntaxes => _syntaxes.Value;
+    internal SyntaxList Syntaxes => _syntaxes;
 
-    public TemplateAttributeParts(MethodDetails details, SemanticModel ctxSemanticModel)
-    {
-        var attributes = details
-            .MethodDeclaration.AttributeLists.SelectMany(list => list.Attributes)
-            .ToArray();
-
-        var arguments = attributes
-            .Single(x => x.IsNamedAttribute("Cutout.Template"))
-            .ArgumentList!.Arguments;
-
-        var template = ctxSemanticModel.GetConstantValue(arguments[0].Expression);
-
-        Template = template.HasValue ? template.Value?.ToString() : string.Empty;
-
-        _syntaxes = BuildSyntax();
-    }
-
-    public TemplateAttributeParts(string template)
+    public TemplateAttributeParts(string template, SyntaxList syntaxes)
     {
         Template = template;
-        _syntaxes = BuildSyntax();
+        _syntaxes = syntaxes;
     }
 
-    private Lazy<SyntaxList> BuildSyntax()
+    /// <summary>
+    /// Lex and parse the template. A template that cannot be parsed becomes a
+    /// located error instead of an exception that the compiler reports as AD0001.
+    /// </summary>
+    internal static Result<TemplateAttributeParts> Parse(
+        string template,
+        SyntaxNode origin,
+        MethodDetails methodDetails,
+        DiagnosticDescriptor descriptor
+    )
     {
-        return new Lazy<SyntaxList>(() =>
-        {
-            var tokens = Lexer.Tokenize(Template ?? string.Empty);
-            var tokensWithWsSuppressed = Lexer.ApplyWhitespaceSuppression(tokens);
-            return Parser.Parse(tokensWithWsSuppressed, Template ?? string.Empty);
-        });
+        var text = template ?? string.Empty;
+
+        return FirebreakPipeline.Capture(
+            () =>
+            {
+                var tokens = Lexer.Tokenize(text);
+                var tokensWithWsSuppressed = Lexer.ApplyWhitespaceSuppression(tokens);
+                var syntaxes = Parser.Parse(tokensWithWsSuppressed, text);
+                return new TemplateAttributeParts(text, syntaxes);
+            },
+            origin,
+            descriptor,
+            ImmutableArray.Create(methodDetails.ClassName, methodDetails.Name ?? string.Empty)
+        );
     }
 
     [ExcludeFromCodeCoverage]

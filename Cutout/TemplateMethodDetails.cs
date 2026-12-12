@@ -17,4 +17,7 @@ internal sealed record MethodDetails(
     string? Name,
     MethodDeclarationSyntax MethodDeclaration,
     IMethodSymbol MethodSymbol
-);
+)
+{
+    internal string ClassName => MethodSymbol.ContainingType?.Name ?? string.Empty;
+}

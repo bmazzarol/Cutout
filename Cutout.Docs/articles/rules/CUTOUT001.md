@@ -4,7 +4,7 @@ The template could not be parsed. The diagnostic is reported on the template
 method and reads,
 
 ```text
-CUTOUT001: Failed to parse template for Templates.Test: <parser message>
+CUTOUT001: Failed to parse the template for Templates.Test: <parser message>
 ```
 
 Common causes are a block without an `end`, an expression inside an interpolation

@@ -1,3 +1,9 @@
 items:
   - name: (CUTOUT001) Invalid Template
     href: CUTOUT001.md
+  - name: (CUTOUT002) Unusable Template Attribute
+    href: CUTOUT002.md
+  - name: (CUTOUT003) Template Method Not Resolved
+    href: CUTOUT003.md
+  - name: (CUTOUT004) Generator Failure
+    href: CUTOUT004.md

@@ -23,6 +23,28 @@
       Visible="false"
     />
   </ItemGroup>
+  <!--
+    Roslyn loads the generator inside the compiler process, and the CLR can only
+    find assemblies that process has already loaded. A NuGet dependency is not
+    enough: every assembly the generator code touches has to travel in this
+    package's analyzer folder next to the generator itself. When it does not, the
+    generator fails to initialise (CS8784) and the templates silently disappear.
+  -->
+  <Target
+    Name="PackGeneratorDependencies"
+    AfterTargets="Compile"
+    Condition="'$(IsPackable)' == 'true'"
+  >
+    <ItemGroup>
+      <None
+        Include="@(Analyzer)"
+        Condition="'%(Filename)%(Extension)' == 'Firebreak.dll'"
+        Pack="true"
+        PackagePath="analyzers/dotnet/cs"
+        Visible="false"
+      />
+    </ItemGroup>
+  </Target>
   <ItemGroup>
     <None Include="..\scissors-icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
@@ -32,7 +54,30 @@
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" PrivateAssets="all" />
   </ItemGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.CSharp" />
+    <PackageReference Include="Microsoft.CSharp" PrivateAssets="all" />
+  </ItemGroup>
+  <ItemGroup>
+    <!--
+      Firebreak is the Result pipeline the generator runs on. It is a normal
+      library package when the repo is built on its own, and the submodule when
+      it is built inside bmazzarol/bmazzarol.
+
+      The reference is an analyzer reference as well as a compile reference, which
+      is how Firebreak.dll reaches the compiler process while the generator is
+      being built. PackGeneratorDependencies copies it into this package, so a
+      consumer never has to install Firebreak themselves.
+    -->
+    <PackageReference
+      Include="Firebreak"
+      PrivateAssets="all"
+      Condition="$(BuiltInMonoRepo) != 'true'"
+    />
+    <ProjectReference
+      Include="..\..\Firebreak\src\Firebreak\Firebreak.csproj"
+      OutputItemType="Analyzer"
+      PrivateAssets="all"
+      Condition="$(BuiltInMonoRepo) == 'true'"
+    />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Pasted" Condition="$(BuiltInMonoRepo) != 'true'">
