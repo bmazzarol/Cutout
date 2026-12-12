@@ -158,33 +158,8 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         CancellationToken token
     )
     {
-        Dictionary<
-            string,
-            (
-                SemanticModel SemanticModel,
-                MethodDeclarationSyntax MethodDeclaration,
-                IMethodSymbol MethodSymbol
-            )
-        > methodLookup = new(StringComparer.Ordinal);
+        var methodLookup = BuildFileTemplateLookup(ctx.Methods, token);
         var matchedMethods = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var context in ctx.Methods)
-        {
-            if (context.TargetNode is not MethodDeclarationSyntax mds)
-            {
-                continue;
-            }
-
-            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(mds, token);
-
-            if (methodSymbol is null)
-            {
-                continue;
-            }
-
-            var fullName = FullNameOf(methodSymbol);
-            methodLookup.Add(fullName, (context.SemanticModel, mds, methodSymbol));
-        }
 
         foreach (var file in ctx.Static.Files)
         {
@@ -193,16 +168,10 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var options = ctx.Static.Options.GetOptions(file);
+            var method = TemplateMethodFor(ctx.Static.Options.GetOptions(file));
 
-            if (
-                !options.TryGetValue("template_method", out var method)
-                || string.IsNullOrWhiteSpace(method)
-            )
+            if (method is null)
             {
-                // Additional files are shared with every other generator in the
-                // compilation, so a file with no template_method is not a cutout
-                // template and reporting it would punish unrelated setups.
                 continue;
             }
 
@@ -240,6 +209,56 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             );
         }
     }
+
+    // An additional file is a cutout template only when it names the method it
+    // belongs to. Additional files are shared with every generator in the
+    // compilation, so a file without template_method is not a cutout template
+    // and reporting it would punish unrelated setups.
+    private static string? TemplateMethodFor(AnalyzerConfigOptions options)
+    {
+        return
+            options.TryGetValue("template_method", out var method)
+            && !string.IsNullOrWhiteSpace(method)
+            ? method
+            : null;
+    }
+
+    private static Dictionary<string, MethodContext> BuildFileTemplateLookup(
+        ImmutableArray<GeneratorAttributeSyntaxContext> methods,
+        CancellationToken token
+    )
+    {
+        var lookup = new Dictionary<string, MethodContext>(StringComparer.Ordinal);
+
+        foreach (var context in methods)
+        {
+            if (context.TargetNode is not MethodDeclarationSyntax mds)
+            {
+                continue;
+            }
+
+            var methodSymbol = context.SemanticModel.GetDeclaredSymbol(mds, token);
+
+            if (methodSymbol is null)
+            {
+                continue;
+            }
+
+            lookup[FullNameOf(methodSymbol)] = new MethodContext(
+                context.SemanticModel,
+                mds,
+                methodSymbol
+            );
+        }
+
+        return lookup;
+    }
+
+    private sealed record MethodContext(
+        SemanticModel SemanticModel,
+        MethodDeclarationSyntax MethodDeclaration,
+        IMethodSymbol MethodSymbol
+    );
 
     private static string UnmatchedTemplateFile(
         string path,
