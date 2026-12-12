@@ -24,4 +24,5 @@ template_method = Templates.Greet  # generates
 ```
 
 The candidate list in the message is the set of methods Cutout actually found,
-which is usually enough to spot the typo without opening the source file.
+which is usually enough to spot the typo without opening the source file. The
+squiggle is drawn on the `template_method` line in the offending file.

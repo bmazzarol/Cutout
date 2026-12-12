@@ -163,7 +163,9 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 
         foreach (var file in ctx.Static.Files)
         {
-            if (file.GetText(token)?.ToString() is not { } templateText)
+            var text = file.GetText(token);
+
+            if (text is null)
             {
                 continue;
             }
@@ -177,9 +179,14 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 
             if (!methodLookup.TryGetValue(method, out var methodContext))
             {
-                yield return FirebreakPipeline.Fail<TemplateMethodDetails>(
+                // the additional file has no syntax tree, so the squiggle goes
+                // on the option line that named the missing method
+                yield return GenerationError.AtFile(
                     TemplateConfigFailure,
-                    UnmatchedTemplateFile(file.Path, method, methodLookup.Keys)
+                    UnmatchedTemplateFile(file.Path, method, methodLookup.Keys),
+                    file.Path,
+                    text,
+                    TemplateMethodSpan(text)
                 );
                 continue;
             }
@@ -190,7 +197,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 methodContext.SemanticModel,
                 methodContext.MethodDeclaration,
                 methodContext.MethodSymbol,
-                templateText,
+                text.ToString(),
                 token
             );
         }
@@ -259,6 +266,12 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         MethodDeclarationSyntax MethodDeclaration,
         IMethodSymbol MethodSymbol
     );
+
+    private static TextSpan TemplateMethodSpan(SourceText text)
+    {
+        var index = text.ToString().IndexOf("template_method", StringComparison.Ordinal);
+        return index < 0 ? new TextSpan(0, 0) : new TextSpan(index, "template_method".Length);
+    }
 
     private static string UnmatchedTemplateFile(
         string path,

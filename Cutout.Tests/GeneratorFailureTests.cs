@@ -214,6 +214,12 @@ public sealed class GeneratorFailureTests
 
         var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT005", d));
         Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "orphan.txt",
+            diagnostic.Location.GetLineSpan().Path,
+            StringComparison.Ordinal
+        );
         Assert.Contains(
             "Test.NotThere",
             diagnostic.GetMessage(CultureInfo.InvariantCulture),
