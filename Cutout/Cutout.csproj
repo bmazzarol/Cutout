@@ -12,7 +12,7 @@
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IsRoslynComponent>true</IsRoslynComponent>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <NoWarn>RS1035;MA0037</NoWarn>
+    <NoWarn>RS1035;RS2008;MA0037</NoWarn>
   </PropertyGroup>
   <!-- This ensures the library will be packaged as a source generator when we use `dotnet pack` -->
   <ItemGroup>
@@ -33,6 +33,25 @@
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Microsoft.CSharp" />
+  </ItemGroup>
+  <ItemGroup>
+    <!--
+      Firebreak is the Result pipeline the generator runs on. It is a normal
+      library package when the repo is built on its own, and the submodule when
+      it is built inside bmazzarol/bmazzarol.
+
+      The reference is an analyzer reference as well as a compile reference:
+      Roslyn loads the generator assembly inside the compiler process, so every
+      assembly the generator code depends on has to reach the compiler too.
+      Without OutputItemType="Analyzer" the generator fails to initialise and
+      the templates silently disappear.
+    -->
+    <PackageReference Include="Firebreak" Condition="$(BuiltInMonoRepo) != 'true'" />
+    <ProjectReference
+      Include="..\..\Firebreak\src\Firebreak\Firebreak.csproj"
+      OutputItemType="Analyzer"
+      Condition="$(BuiltInMonoRepo) == 'true'"
+    />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="Pasted" Condition="$(BuiltInMonoRepo) != 'true'">

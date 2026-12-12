@@ -1,6 +1,7 @@
 using System.CodeDom.Compiler;
 using System.Collections.Immutable;
 using System.Text;
+using Firebreak;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -19,6 +20,56 @@ namespace Cutout;
 #pragma warning restore RS1038
 public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 {
+    /// <summary>
+    /// The template could not be lexed or parsed.
+    /// </summary>
+    private static readonly DiagnosticDescriptor TemplateParseFailure = new DiagnosticDescriptor(
+        "CUTOUT001",
+        "Template parsing error",
+        "Failed to parse the template for {0}.{1}: {2}",
+        "Cutout",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    /// <summary>
+    /// The template attribute is missing, has no argument, or the argument is
+    /// not a compile time constant.
+    /// </summary>
+    private static readonly DiagnosticDescriptor TemplateAttributeFailure =
+        new DiagnosticDescriptor(
+            "CUTOUT002",
+            "Template attribute error",
+            "The template attribute is not usable: {0}",
+            "Cutout",
+            DiagnosticSeverity.Error,
+            isEnabledByDefault: true
+        );
+
+    /// <summary>
+    /// The declared symbol of a template method could not be resolved.
+    /// </summary>
+    private static readonly DiagnosticDescriptor MethodResolutionFailure = new DiagnosticDescriptor(
+        "CUTOUT003",
+        "Template method resolution error",
+        "Could not resolve the method behind the template attribute",
+        "Cutout",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    /// <summary>
+    /// A stage of the generator threw something it should not have.
+    /// </summary>
+    private static readonly DiagnosticDescriptor GeneratorFailure = new DiagnosticDescriptor(
+        "CUTOUT004",
+        "Generator failure",
+        "The Cutout generator failed while rendering {0}.{1}: {2}",
+        "Cutout",
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -71,7 +122,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             );
     }
 
-    private static IEnumerable<TemplateMethodDetails> BuildTemplateDetailsFromFile(
+    private static IEnumerable<Result<TemplateMethodDetails>> BuildTemplateDetailsFromFile(
         (
             (ImmutableArray<AdditionalText> Files, AnalyzerConfigOptionsProvider Options) Static,
             ImmutableArray<GeneratorAttributeSyntaxContext> Methods
@@ -82,20 +133,25 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         Dictionary<
             string,
             (
-                SemanticModel semanticModel,
-                MethodDeclarationSyntax methodDeclarationSyntax,
-                IMethodSymbol methodSymbol
+                SemanticModel SemanticModel,
+                MethodDeclarationSyntax MethodDeclaration,
+                IMethodSymbol MethodSymbol
             )
         > methodLookup = new(StringComparer.Ordinal);
+
         foreach (var context in ctx.Methods)
         {
             if (context.TargetNode is not MethodDeclarationSyntax mds)
+            {
                 continue;
+            }
 
             var methodSymbol = context.SemanticModel.GetDeclaredSymbol(mds, token);
 
             if (methodSymbol is null)
+            {
                 continue;
+            }
 
             var ns = methodSymbol.ContainingNamespace?.ToDisplayString();
             var @class = methodSymbol.ContainingType.Name;
@@ -125,45 +181,49 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            var details = BuildTemplateDetailsFromSyntax(
-                methodContext.semanticModel,
-                methodContext.methodDeclarationSyntax,
-                methodContext.methodSymbol,
-                templateText
+            yield return BuildTemplateDetailsFromSyntax(
+                methodContext.SemanticModel,
+                methodContext.MethodDeclaration,
+                methodContext.MethodSymbol,
+                templateText,
+                token
             );
-            yield return details;
         }
     }
 
-    private static TemplateMethodDetails BuildTemplateDetails(
+    private static Result<TemplateMethodDetails> BuildTemplateDetails(
         GeneratorAttributeSyntaxContext ctx,
         CancellationToken token
     )
     {
         var methodDeclarationSyntax = (MethodDeclarationSyntax)ctx.TargetNode;
 
-        var methodSymbol = ctx.SemanticModel.GetDeclaredSymbol(
-            methodDeclarationSyntax,
-            cancellationToken: token
-        )!;
-
-        return BuildTemplateDetailsFromSyntax(
-            ctx.SemanticModel,
-            methodDeclarationSyntax,
-            methodSymbol,
-            template: null
-        );
+        return FirebreakSemanticHelpers
+            .GetDeclaredSymbol<IMethodSymbol>(
+                methodDeclarationSyntax,
+                ctx.SemanticModel,
+                token,
+                MethodResolutionFailure
+            )
+            .FlatMap(methodSymbol =>
+                BuildTemplateDetailsFromSyntax(
+                    ctx.SemanticModel,
+                    methodDeclarationSyntax,
+                    methodSymbol,
+                    template: null,
+                    token
+                )
+            );
     }
 
-    private static TemplateMethodDetails BuildTemplateDetailsFromSyntax(
+    private static Result<TemplateMethodDetails> BuildTemplateDetailsFromSyntax(
         SemanticModel semanticModel,
         MethodDeclarationSyntax methodDeclarationSyntax,
         IMethodSymbol methodSymbol,
-        string? template
+        string? template,
+        CancellationToken token
     )
     {
-        var ns = methodSymbol.ContainingNamespace?.ToDisplayString();
-
         // get all usings
         var usings = methodDeclarationSyntax
             .TryGetUsings()
@@ -184,68 +244,134 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         );
 
         // get the attribute details
-        var attributeParts =
-            template is null || string.IsNullOrWhiteSpace(template)
-                ? new TemplateAttributeParts(methodDetails, semanticModel)
-                : new TemplateAttributeParts(template);
+        return ReadTemplateParts(
+                semanticModel,
+                methodDetails,
+                methodDeclarationSyntax,
+                template,
+                token
+            )
+            .Map(attributeDetails => new TemplateMethodDetails(
+                Namespace: methodSymbol.ContainingNamespace?.ToDisplayString(),
+                Usings: usings,
+                ClassDetails: classDetails,
+                MethodDetails: methodDetails,
+                AttributeDetails: attributeDetails
+            ));
+    }
 
-        return new TemplateMethodDetails(
-            Namespace: ns,
-            Usings: usings,
-            ClassDetails: classDetails,
-            MethodDetails: methodDetails,
-            AttributeDetails: attributeParts
+    private static Result<TemplateAttributeParts> ReadTemplateParts(
+        SemanticModel semanticModel,
+        MethodDetails methodDetails,
+        MethodDeclarationSyntax methodDeclarationSyntax,
+        string? template,
+        CancellationToken token
+    )
+    {
+        if (template is not null && !string.IsNullOrWhiteSpace(template))
+        {
+            return ParseTemplate(template, methodDeclarationSyntax, methodDetails);
+        }
+
+        var attribute = methodDeclarationSyntax
+            .AttributeLists.SelectMany(list => list.Attributes)
+            .FirstOrDefault(attributeSyntax => attributeSyntax.IsNamedAttribute("Cutout.Template"));
+
+        if (attribute is null)
+        {
+            return FailAttribute(methodDeclarationSyntax, "no template argument");
+        }
+
+        return FirebreakAttributeHelpers
+            .GetConstantStringArgument(
+                attribute,
+                index: 0,
+                semanticModel,
+                token,
+                TemplateAttributeFailure
+            )
+            .Map(templateText => templateText ?? string.Empty)
+            .FlatMap(templateText =>
+                ParseTemplate(templateText, methodDeclarationSyntax, methodDetails)
+            );
+    }
+
+    private static Result<TemplateAttributeParts> ParseTemplate(
+        string template,
+        MethodDeclarationSyntax methodDeclarationSyntax,
+        MethodDetails methodDetails
+    )
+    {
+        return TemplateAttributeParts.Parse(
+            template,
+            methodDeclarationSyntax,
+            methodDetails,
+            TemplateParseFailure
+        );
+    }
+
+    private static Result<TemplateAttributeParts> FailAttribute(
+        MethodDeclarationSyntax methodDeclarationSyntax,
+        string reason
+    )
+    {
+        return FirebreakPipeline.Fail<TemplateAttributeParts>(
+            TemplateAttributeFailure,
+            reason,
+            methodDeclarationSyntax
         );
     }
 
     private static void GenerateTemplate(
         SourceProductionContext context,
-        TemplateMethodDetails details
+        Result<TemplateMethodDetails> result
     )
     {
-        try
+        if (result.IsErr)
         {
-            _ = details.AttributeDetails.Syntaxes;
-        }
-        catch (Exception ex)
-        {
-            context.ReportDiagnostic(
-                Diagnostic.Create(
-                    new DiagnosticDescriptor(
-                        "CUTOUT001",
-                        "Template parsing error",
-                        $"Failed to parse template for {details.ClassDetails.Name}.{details.MethodDetails.Name}: {ex.Message}",
-                        "Cutout",
-                        DiagnosticSeverity.Error,
-                        isEnabledByDefault: true
-                    ),
-                    details.MethodDetails.MethodSymbol.Locations.FirstOrDefault() ?? Location.None
-                )
-            );
+            context.ReportDiagnostics(result);
             return;
         }
 
-        using (var writer = new StringWriter())
-        {
-            var indentedWriter = new IndentedTextWriter(writer, "    ");
+        var details = result.Unwrap();
+        var methodDetails = details.MethodDetails;
+        var hintName = $"{details.ClassDetails.Name}.{methodDetails.Name}";
+        var messageArgs = ImmutableArray.Create(
+            methodDetails.ClassName,
+            methodDetails.Name ?? string.Empty
+        );
 
-            WriteTemplateMethod(indentedWriter, details, includeWhitespaceReceiver: false);
-            context.AddSource(
-                $"{details.ClassDetails.Name}.{details.MethodDetails.Name}.g.cs",
-                SourceText.From(writer.ToString(), Encoding.UTF8)
-            );
-        }
+        context.AddSourceOrReport(
+            $"{hintName}.g.cs",
+            FirebreakPipeline.Capture(
+                () => RenderTemplateMethod(details, includeWhitespaceReceiver: false),
+                methodDetails.MethodDeclaration,
+                GeneratorFailure,
+                messageArgs
+            )
+        );
 
-        using (var writer = new StringWriter())
-        {
-            var indentedWriter = new IndentedTextWriter(writer, "    ");
+        context.AddSourceOrReport(
+            $"{hintName}.wsr.g.cs",
+            FirebreakPipeline.Capture(
+                () => RenderTemplateMethod(details, includeWhitespaceReceiver: true),
+                methodDetails.MethodDeclaration,
+                GeneratorFailure,
+                messageArgs
+            )
+        );
+    }
 
-            WriteTemplateMethod(indentedWriter, details, includeWhitespaceReceiver: true);
+    private static string RenderTemplateMethod(
+        TemplateMethodDetails details,
+        bool includeWhitespaceReceiver
+    )
+    {
+        using var writer = new StringWriter();
+        var indentedWriter = new IndentedTextWriter(writer, "    ");
 
-            context.AddSource(
-                $"{details.ClassDetails.Name}.{details.MethodDetails.Name}.wsr.g.cs",
-                SourceText.From(writer.ToString(), Encoding.UTF8)
-            );
-        }
+        WriteTemplateMethod(indentedWriter, details, includeWhitespaceReceiver);
+
+        return writer.ToString();
     }
 }
