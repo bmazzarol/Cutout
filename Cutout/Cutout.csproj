@@ -12,7 +12,8 @@
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IsRoslynComponent>true</IsRoslynComponent>
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
-    <NoWarn>RS1035;RS2008;MA0037</NoWarn>
+    <NoWarn>RS1035;MA0037</NoWarn>
+
   </PropertyGroup>
   <!-- This ensures the library will be packaged as a source generator when we use `dotnet pack` -->
   <ItemGroup>
