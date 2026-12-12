@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static void Test(this StringBuilder builder, string product, string whitespace)
+    public static void Test(this StringBuilder builder, string product, string whitespace)
     {
         builder.Append(@"This is a test for tags [");
         for (var  i = 0; i < product.Tags.Length; i++ )

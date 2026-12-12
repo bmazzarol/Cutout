@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static partial void Test(this StringBuilder builder, string product)
+    public static partial void Test(this StringBuilder builder, string product)
     {
         if ( product == "Awesome Shoes" )
         {

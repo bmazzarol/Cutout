@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static partial void TestWithConstantTemplate(this StringBuilder builder, SomeModel model)
+    public static partial void TestWithConstantTemplate(this StringBuilder builder, SomeModel model)
     {
         builder.Append(@"This is an example of a template that is defined in a constant string.
 

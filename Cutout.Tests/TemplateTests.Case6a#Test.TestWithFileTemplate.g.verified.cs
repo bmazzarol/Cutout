@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static partial void TestWithFileTemplate(this StringBuilder builder, string name)
+    public static partial void TestWithFileTemplate(this StringBuilder builder, string name)
     {
         var  containsBen = name.Contains("Ben") ;
         builder.Append(@"

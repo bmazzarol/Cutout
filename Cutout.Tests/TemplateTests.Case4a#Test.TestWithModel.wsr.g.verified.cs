@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static void TestWithModel(this StringBuilder builder, Test.SomeModel model, string whitespace)
+    public static void TestWithModel(this StringBuilder builder, Test.SomeModel model, string whitespace)
     {
         builder.Append(@"This is a more complex example with a parameter ");
         builder.Append(Cutout.RenderUtilities.ApplyExtraWhitespace( model.Value , whitespace));

@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static void TestWithFileTemplate(this StringBuilder builder, string name, string whitespace)
+    public static void TestWithFileTemplate(this StringBuilder builder, string name, string whitespace)
     {
         var  containsBen = name.Contains("Ben") ;
         builder.Append(Cutout.RenderUtilities.ApplyExtraWhitespace(@"

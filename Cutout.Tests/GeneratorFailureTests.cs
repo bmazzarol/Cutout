@@ -268,6 +268,43 @@ public sealed class GeneratorFailureTests
         );
     }
 
+    [Fact(
+        DisplayName = "A generated implementation keeps the accessibility of the method it completes"
+    )]
+    public void GeneratedImplementationKeepsMethodAccessibility()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static partial class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(this StringBuilder builder, string name);
+            }
+            """
+        );
+
+        var implementation = generated.FirstOrDefault(
+            text =>
+                text.Contains(
+                    "Test(this System.Text.StringBuilder builder, string name)",
+                    StringComparison.Ordinal
+                )
+        );
+
+        Assert.NotNull(implementation);
+        Assert.Contains(
+            "public static partial void Test",
+            implementation,
+            StringComparison.Ordinal
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("CS8799", d));
+    }
+
     [Fact(DisplayName = "An additional file that is not a cutout template is left alone")]
     public void UnrelatedAdditionalFilesAreNotReported()
     {

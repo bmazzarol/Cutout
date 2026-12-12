@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static partial void Test(this StringBuilder builder)
+    public static partial void Test(this StringBuilder builder)
     {
         builder.Append(@"This is a very simple example");
     }

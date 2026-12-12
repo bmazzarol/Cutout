@@ -23,7 +23,9 @@ public sealed partial class TemplateSourceGenerator
         writer.WriteLine("{");
         using (writer.Indent())
         {
-            WriteAccessibility(writer, model.ClassDetails.ClassSymbol.DeclaredAccessibility);
+            // the implementation has to carry the same accessibility as the declaration
+            // it is completing, otherwise the compiler reports CS8799
+            WriteAccessibility(writer, model.MethodDetails.MethodSymbol.DeclaredAccessibility);
             writer.Write(includeWhitespaceReceiver ? "static void " : "static partial void ");
             writer.Write(model.MethodDetails.Name);
             writer.Write("(this ");

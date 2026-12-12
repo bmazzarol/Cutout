@@ -9,7 +9,7 @@ using System;
 
 internal static partial class Test
 {
-    internal static void Test(this StringBuilder builder, string product, string whitespace)
+    public static void Test(this StringBuilder builder, string product, string whitespace)
     {
         builder.Append(@"Some text before ");
         Case2(builder, product, whitespace);
