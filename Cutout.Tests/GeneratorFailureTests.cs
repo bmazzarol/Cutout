@@ -1,9 +1,12 @@
 using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Linq;
 using Cutout.Tests.Extensions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Cutout.Tests;
 
@@ -26,13 +29,31 @@ public sealed class GeneratorFailureTests
         string methods
     )
     {
-        CSharpGeneratorDriver
+        return Run(methods, [], null);
+    }
+
+    private static (ImmutableArray<Diagnostic> Diagnostics, ImmutableList<string> Generated) Run(
+        string methods,
+        ImmutableArray<AdditionalText> additionalTexts,
+        string? templateMethod
+    )
+    {
+        var driver = CSharpGeneratorDriver
             .Create(new TemplateSourceGenerator())
-            .RunGeneratorsAndUpdateCompilation(
-                Compile(methods),
-                out var compilation,
-                out var diagnostics
+            .AddAdditionalTexts(additionalTexts);
+
+        if (templateMethod is not null)
+        {
+            driver = driver.WithUpdatedAnalyzerConfigOptions(
+                new TemplateMethodOptions(templateMethod)
             );
+        }
+
+        driver.RunGeneratorsAndUpdateCompilation(
+            Compile(methods),
+            out var compilation,
+            out var diagnostics
+        );
 
         var generated = compilation
             .SyntaxTrees.Skip(1)
@@ -170,5 +191,123 @@ public sealed class GeneratorFailureTests
                 )
         );
         Assert.Contains(diagnostics, d => Is("CUTOUT001", d));
+    }
+
+    [Fact(DisplayName = "A template file that names a method which does not exist is reported")]
+    public void TemplateFileNamingAMissingMethodIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder);
+            }
+            """,
+            [new TestAdditionalFile("orphan.txt", SourceText.From("hello {{ name }}"))],
+            "Test.NotThere"
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT005", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "Test.NotThere",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "Test.Test",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A file template method with no template file is reported, not swallowed")]
+    public void FileTemplateMethodWithoutATemplateIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder);
+            }
+            """
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT006", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "no additional file has template_method",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+
+        Assert.DoesNotContain(
+            generated,
+            text =>
+                text.Contains(
+                    "Test(this System.Text.StringBuilder builder)",
+                    StringComparison.Ordinal
+                )
+        );
+    }
+
+    [Fact(DisplayName = "An additional file that is not a cutout template is left alone")]
+    public void UnrelatedAdditionalFilesAreNotReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(this StringBuilder builder, string name);
+            }
+            """,
+            [new TestAdditionalFile("other.txt", SourceText.From("not a template"))],
+            null
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("CUTOUT005", d));
+        Assert.DoesNotContain(diagnostics, d => Is("CUTOUT006", d));
+    }
+
+    private sealed class TemplateMethodOptions(string method) : AnalyzerConfigOptionsProvider
+    {
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
+            new SingleOption(method);
+
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) =>
+            new SingleOption(method);
+
+        public override AnalyzerConfigOptions GlobalOptions => new SingleOption(method);
+
+        private sealed class SingleOption(string method) : AnalyzerConfigOptions
+        {
+            public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
+            {
+                if (string.Equals(key, "template_method", StringComparison.Ordinal))
+                {
+                    value = method;
+                    return true;
+                }
+
+                value = null;
+                return false;
+            }
+        }
     }
 }

@@ -7,3 +7,7 @@ items:
     href: CUTOUT003.md
   - name: (CUTOUT004) Generator Failure
     href: CUTOUT004.md
+  - name: (CUTOUT005) Template File Names A Missing Method
+    href: CUTOUT005.md
+  - name: (CUTOUT006) Decorated Method Has No Template File
+    href: CUTOUT006.md

@@ -72,6 +72,32 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    /// <summary>
+    /// An additional file sets <c>template_method</c> to a method that is not
+    /// decorated with <c>FileTemplateAttribute</c>.
+    /// </summary>
+    private static readonly DiagnosticDescriptor TemplateConfigFailure = new DiagnosticDescriptor(
+        "CUTOUT005",
+        "Template configuration error",
+        "{0}",
+        DiagnosticCategory,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
+    /// <summary>
+    /// A method decorated with <c>FileTemplateAttribute</c> has no additional
+    /// file configured to supply its template.
+    /// </summary>
+    private static readonly DiagnosticDescriptor MissingTemplateFile = new DiagnosticDescriptor(
+        "CUTOUT006",
+        "Missing template file",
+        "{0}",
+        DiagnosticCategory,
+        DiagnosticSeverity.Warning,
+        isEnabledByDefault: true
+    );
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -140,6 +166,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 IMethodSymbol MethodSymbol
             )
         > methodLookup = new(StringComparer.Ordinal);
+        var matchedMethods = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var context in ctx.Methods)
         {
@@ -173,13 +200,22 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 || string.IsNullOrWhiteSpace(method)
             )
             {
+                // Additional files are shared with every other generator in the
+                // compilation, so a file with no template_method is not a cutout
+                // template and reporting it would punish unrelated setups.
                 continue;
             }
 
             if (!methodLookup.TryGetValue(method, out var methodContext))
             {
+                yield return FirebreakPipeline.Fail<TemplateMethodDetails>(
+                    TemplateConfigFailure,
+                    UnmatchedTemplateFile(file.Path, method, methodLookup.Keys)
+                );
                 continue;
             }
+
+            matchedMethods.Add(method);
 
             yield return BuildTemplateDetailsFromSyntax(
                 methodContext.SemanticModel,
@@ -189,6 +225,32 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 token
             );
         }
+
+        foreach (var entry in methodLookup)
+        {
+            if (matchedMethods.Contains(entry.Key))
+            {
+                continue;
+            }
+
+            yield return FirebreakPipeline.Fail<TemplateMethodDetails>(
+                MissingTemplateFile,
+                $"{entry.Key} is decorated with [FileTemplateAttribute] but no additional file has template_method set to it",
+                entry.Value.MethodDeclaration
+            );
+        }
+    }
+
+    private static string UnmatchedTemplateFile(
+        string path,
+        string method,
+        IEnumerable<string> decoratedMethods
+    )
+    {
+        var candidates = string.Join(", ", decoratedMethods);
+        return candidates.Length == 0
+            ? $"{path} sets template_method to {method}, but no method is decorated with [FileTemplateAttribute]"
+            : $"{path} sets template_method to {method}, but no decorated method has that name. Decorated methods: {candidates}";
     }
 
     private static Result<TemplateMethodDetails> BuildTemplateDetails(
@@ -296,8 +358,15 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 
         if (attribute is null)
         {
-            return FailAttribute(methodDeclarationSyntax, "no template argument");
+            return TemplateAttributeFailure.Fail("no template argument", methodDeclarationSyntax);
         }
+
+        // squiggling the template literal is more useful than squiggling the
+        // whole method declaration
+        var origin =
+            attribute.ArgumentList is not null && attribute.ArgumentList.Arguments.Count > 0
+                ? (SyntaxNode)attribute.ArgumentList.Arguments[0]
+                : attribute;
 
         return FirebreakAttributeHelpers
             .GetConstantStringArgument(
@@ -308,35 +377,16 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 TemplateAttributeFailure
             )
             .Map(templateText => templateText ?? string.Empty)
-            .FlatMap(templateText =>
-                ParseTemplate(templateText, methodDeclarationSyntax, methodDetails)
-            );
+            .FlatMap(templateText => ParseTemplate(templateText, origin, methodDetails));
     }
 
     private static Result<TemplateAttributeParts> ParseTemplate(
         string template,
-        MethodDeclarationSyntax methodDeclarationSyntax,
+        SyntaxNode origin,
         MethodDetails methodDetails
     )
     {
-        return TemplateAttributeParts.Parse(
-            template,
-            methodDeclarationSyntax,
-            methodDetails,
-            TemplateParseFailure
-        );
-    }
-
-    private static Result<TemplateAttributeParts> FailAttribute(
-        MethodDeclarationSyntax methodDeclarationSyntax,
-        string reason
-    )
-    {
-        return FirebreakPipeline.Fail<TemplateAttributeParts>(
-            TemplateAttributeFailure,
-            reason,
-            methodDeclarationSyntax
-        );
+        return TemplateAttributeParts.Parse(template, origin, methodDetails, TemplateParseFailure);
     }
 
     private static void GenerateTemplate(
@@ -344,13 +394,17 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         Result<TemplateMethodDetails> result
     )
     {
-        if (result.IsErr)
+        if (result.Try(out var details))
         {
-            context.ReportDiagnostics(result);
+            EmitTemplate(context, details);
             return;
         }
 
-        var details = result.Unwrap();
+        context.ReportDiagnostics(result);
+    }
+
+    private static void EmitTemplate(SourceProductionContext context, TemplateMethodDetails details)
+    {
         var methodDetails = details.MethodDetails;
         var hintName = $"{details.ClassDetails.Name}.{methodDetails.Name}";
         var messageArgs = ImmutableArray.Create(
