@@ -144,6 +144,7 @@ both instead of quietly generating nothing.
 | CUTOUT004 | a generator stage threw |
 | CUTOUT005 | a template file names a method that does not exist |
 | CUTOUT006 | a decorated method has no template file |
+| CUTOUT007 | the attribute is on a method that cannot be a template |
 
 Cutout carries its result pipeline, `Firebreak.dll`, inside
 `analyzers/dotnet/cs/`, so a consumer needs only the `Cutout` package.

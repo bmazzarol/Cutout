@@ -41,6 +41,8 @@ generating nothing:
   decorated with `[Cutout.FileTemplate]`
 - [CUTOUT006](rules/CUTOUT006.md) - the method is decorated, but no file has
   `template_method` set to it
+- [CUTOUT007](rules/CUTOUT007.md) - the decorated method is not a `static void`
+  method with a `this` parameter, so there is no template to generate
 
 Additional files that say nothing about `template_method` are ignored. Additional
 files are shared with every generator in the compilation, so a file belonging to

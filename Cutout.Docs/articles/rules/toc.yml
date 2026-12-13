@@ -11,3 +11,5 @@ items:
     href: CUTOUT005.md
   - name: (CUTOUT006) Decorated Method Has No Template File
     href: CUTOUT006.md
+  - name: (CUTOUT007) Method Cannot Be A Template
+    href: CUTOUT007.md

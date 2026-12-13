@@ -366,6 +366,300 @@ public sealed class GeneratorFailureTests
         Assert.DoesNotContain(diagnostics, d => Is("CUTOUT006", d));
     }
 
+    [Fact(DisplayName = "A template attribute on a method that cannot be a template is reported")]
+    public void TemplateOnAMethodThatCannotBeATemplateIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial string Test(this StringBuilder builder, string name);
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "Test.Test",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "it does not return void",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("Test(this", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A template attribute on a method with no this parameter is reported")]
+    public void TemplateWithoutThisParameterIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(string name);
+            }
+            """
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "it has no this parameter",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A file template on a method that cannot be a template is reported")]
+    public void FileTemplateOnAMethodThatCannotBeATemplateIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(string name);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("hello {{ name }}"))],
+            "Test.Test"
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "it has no this parameter",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+
+        // the file is not the problem, so the file is not blamed for it
+        Assert.DoesNotContain(diagnostics, d => Is("CUTOUT005", d));
+        Assert.DoesNotContain(diagnostics, d => Is("CUTOUT006", d));
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A template attribute on a method that is not partial is reported")]
+    public void TemplateOnNonPartialMethodIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static void Test(this StringBuilder builder, string name)
+                {
+                    builder.Append(name);
+                }
+            }
+            """
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "it is not partial",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "Two templates that render to the same file are reported, not crashed on")]
+    public void DuplicateGeneratedFileNamesAreReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(this StringBuilder builder, string name);
+
+                [Template("goodbye {{ count }}")]
+                public static partial void Test(this StringBuilder builder, int count);
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var collisions = diagnostics.Where(d => Is("FB0002", d)).ToList();
+        Assert.Equal(2, collisions.Count);
+        Assert.Contains(
+            "Test.Test.g.cs",
+            collisions[0].GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(Location.None, collisions[0].Location);
+
+        Assert.Equal(
+            1,
+            generated.Count(text =>
+                text.Contains("public static partial void Test(", StringComparison.Ordinal)
+            )
+        );
+
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("goodbye", StringComparison.Ordinal)
+        );
+        Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
+    }
+
+    [Fact(
+        DisplayName = "An inline template and a file template that render to the same file are reported"
+    )]
+    public void InlineAndFileTemplatesThatCollideAreReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(this StringBuilder builder, string name);
+
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder, int count);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("goodbye {{ count }}"))],
+            "Test.Test"
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var collision = diagnostics.FirstOrDefault(d => Is("FB0002", d));
+        Assert.NotNull(collision);
+        Assert.Contains(
+            "Test.Test.g.cs",
+            collision.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(Location.None, collision.Location);
+
+        Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("goodbye", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "Every file template that cannot be a template is reported")]
+    public void EveryFileTemplateShapeFailureIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(string name);
+
+                [FileTemplate]
+                public static partial void Test(int count);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("hello {{ name }}"))],
+            "Test.Test"
+        );
+
+        var shapeFailures = diagnostics.Where(d => Is("CUTOUT007", d)).ToList();
+        Assert.Equal(2, shapeFailures.Count);
+
+        foreach (var failure in shapeFailures)
+        {
+            Assert.NotEqual(Location.None, failure.Location);
+        }
+
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A file template that cannot be a template does not hide one that can")]
+    public void InvalidFileTemplateOverloadDoesNotHideTheValidOne()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(string name);
+
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder, int count);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("hello {{ count }}"))],
+            "Test.Test"
+        );
+
+        Assert.Contains(
+            diagnostics,
+            d =>
+                Is("CUTOUT007", d)
+                && d.GetMessage(CultureInfo.InvariantCulture)
+                    .Contains("no this parameter", StringComparison.Ordinal)
+        );
+
+        Assert.Contains(
+            generated,
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
+        );
+        Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
+    }
+
     private sealed class TemplateMethodOptions(string method) : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>

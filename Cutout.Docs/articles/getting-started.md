@@ -61,6 +61,9 @@ show this text instead
 ## What the generator does not accept
 
 * The template method must be `partial`; the generator fills in the body
+* The template method must be `static`, return `void`, and take the receiver as
+  a `this` parameter. Anything else is reported as CUTOUT007 rather than
+  quietly ignored
 * The template must be a constant string, not a string built at runtime
 * The first parameter must be a `StringBuilder`-like type; the generator writes
   the rendered output into it
