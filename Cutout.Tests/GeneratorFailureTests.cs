@@ -323,7 +323,7 @@ public sealed class GeneratorFailureTests
                 new TestAdditionalFile(
                     "broken.txt",
                     SourceText.From("hello {% if name %}\n{{ name }}\n")
-                )
+                ),
             ],
             "Test.Test"
         );
