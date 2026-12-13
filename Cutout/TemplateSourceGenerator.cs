@@ -235,11 +235,10 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         string attributeName
     )
     {
-        var attribute = methodDeclaration
-            .AttributeLists.SelectMany(list => list.Attributes)
+        var attribute = FirebreakAttributeHelpers
+            .AttributesOf(methodDeclaration)
             .FirstOrDefault(syntax =>
-                syntax.IsNamedAttribute($"Cutout.{attributeName}")
-                || syntax.IsNamedAttribute($"Cutout.{attributeName}Attribute")
+                syntax.IsNamed(attributeName) || syntax.IsNamed($"{attributeName}Attribute")
             );
 
         return attribute is null ? methodDeclaration : attribute;
@@ -284,7 +283,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             {
                 // the additional file has no syntax tree, so the squiggle goes
                 // on the option line that named the missing method
-                yield return GenerationError.AtFile(
+                yield return GenerationError.AtValue(
                     TemplateConfigFailure,
                     UnmatchedTemplateFile(
                         file.Path,
@@ -295,7 +294,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                     ),
                     file.Path,
                     text,
-                    TemplateMethodSpan(text)
+                    "template_method"
                 );
                 continue;
             }
@@ -417,12 +416,6 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         MethodDeclarationSyntax MethodDeclaration,
         IMethodSymbol MethodSymbol
     );
-
-    private static TextSpan TemplateMethodSpan(SourceText text)
-    {
-        var index = text.ToString().IndexOf("template_method", StringComparison.Ordinal);
-        return index < 0 ? new TextSpan(0, 0) : new TextSpan(index, "template_method".Length);
-    }
 
     private static string UnmatchedTemplateFile(
         string path,
@@ -557,9 +550,11 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             );
         }
 
-        var attribute = methodDeclarationSyntax
-            .AttributeLists.SelectMany(list => list.Attributes)
-            .FirstOrDefault(attributeSyntax => attributeSyntax.IsNamedAttribute("Cutout.Template"));
+        var attribute = FirebreakAttributeHelpers
+            .AttributesOf(methodDeclarationSyntax)
+            .FirstOrDefault(attributeSyntax =>
+                attributeSyntax.IsNamed("Template") || attributeSyntax.IsNamed("TemplateAttribute")
+            );
 
         if (attribute is null)
         {
