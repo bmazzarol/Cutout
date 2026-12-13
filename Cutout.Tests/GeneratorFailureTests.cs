@@ -287,12 +287,11 @@ public sealed class GeneratorFailureTests
             """
         );
 
-        var implementation = generated.FirstOrDefault(
-            text =>
-                text.Contains(
-                    "Test(this System.Text.StringBuilder builder, string name)",
-                    StringComparison.Ordinal
-                )
+        var implementation = generated.FirstOrDefault(text =>
+            text.Contains(
+                "Test(this System.Text.StringBuilder builder, string name)",
+                StringComparison.Ordinal
+            )
         );
 
         Assert.NotNull(implementation);
