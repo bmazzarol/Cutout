@@ -1,4 +1,5 @@
 using System.CodeDom.Compiler;
+using System.Collections.Generic;
 using System.Collections.Immutable;
 using System.Text;
 using Firebreak;
@@ -98,6 +99,20 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         isEnabledByDefault: true
     );
 
+    /// <summary>
+    /// A method decorated with a Cutout template attribute is not the shape a
+    /// template can be generated from.
+    /// </summary>
+    private static readonly DiagnosticDescriptor TemplateMethodShapeFailure =
+        new DiagnosticDescriptor(
+            "CUTOUT007",
+            "Template attribute on a method that cannot be a template",
+            "{0}",
+            DiagnosticCategory,
+            DiagnosticSeverity.Error,
+            isEnabledByDefault: true
+        );
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -111,7 +126,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         // attribute-based template methods
         var attributeTemplateProvider = context.SyntaxProvider.ForAttributeWithMetadataName(
             "Cutout.TemplateAttribute",
-            IsTemplateMethod,
+            static (syntax, _) => syntax is MethodDeclarationSyntax,
             BuildTemplateDetails
         );
 
@@ -123,7 +138,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         var fileTemplateAttributeProvider = context
             .SyntaxProvider.ForAttributeWithMetadataName(
                 "Cutout.FileTemplateAttribute",
-                IsTemplateMethod,
+                static (syntax, _) => syntax is MethodDeclarationSyntax,
                 (x, _) => x
             )
             .Collect();
@@ -136,18 +151,88 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         context.RegisterSourceOutput(fileTemplateProvider, GenerateTemplate);
     }
 
-    private static bool IsTemplateMethod(SyntaxNode syntax, CancellationToken token)
+    /// <summary>
+    /// A Cutout attribute is only useful on a method a template can be built
+    /// from. Anything else is reported instead of dropped, so the author is
+    /// told why the method generated nothing.
+    /// </summary>
+    private static GenerationError? TemplateMethodShapeProblem(
+        MethodDeclarationSyntax methodDeclaration,
+        ISymbol? methodSymbol,
+        string attributeName
+    )
     {
-        return syntax is MethodDeclarationSyntax mds
-            // the method is either static
-            && mds.Modifiers.Any(m => m.IsKind(SyntaxKind.StaticKeyword))
-            // and returns a void
-            && mds.ReturnType is PredefinedTypeSyntax pts
-            && pts.Keyword.IsKind(SyntaxKind.VoidKeyword)
-            // and has at least one this parameter
-            && mds.ParameterList.Parameters.Any(p =>
-                p.Modifiers.Any(m => m.IsKind(SyntaxKind.ThisKeyword))
+        var reasons = new List<string>();
+
+        if (
+            !methodDeclaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.PartialKeyword))
+        )
+        {
+            reasons.Add("it is not partial, so there is no body for Cutout to fill in");
+        }
+
+        if (!methodDeclaration.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.StaticKeyword)))
+        {
+            reasons.Add("it is not static");
+        }
+
+        if (
+            methodDeclaration.ReturnType is not PredefinedTypeSyntax returnType
+            || !returnType.Keyword.IsKind(SyntaxKind.VoidKeyword)
+        )
+        {
+            reasons.Add("it does not return void");
+        }
+
+        var parameters = methodDeclaration.ParameterList.Parameters;
+        var thisParameter = parameters.FirstOrDefault(parameter =>
+            parameter.Modifiers.Any(modifier => modifier.IsKind(SyntaxKind.ThisKeyword))
+        );
+
+        if (thisParameter is null)
+        {
+            reasons.Add("it has no this parameter");
+        }
+        else if (parameters[0] != thisParameter)
+        {
+            reasons.Add("the this parameter must be the first parameter");
+        }
+
+        if (reasons.Count == 0)
+        {
+            return null;
+        }
+
+        var name = methodSymbol is null
+            ? methodDeclaration.Identifier.Text
+            : methodSymbol.ToDisplayString();
+
+        var reason = string.Join(" and ", reasons);
+        const string shape =
+            "a Cutout template is a static void partial method whose first parameter is this";
+
+        return TemplateMethodShapeFailure.Fail(
+            $"{name} is decorated with [{attributeName}], but {shape}: {reason}",
+            TemplateAttributeNode(methodDeclaration, attributeName)
+        );
+    }
+
+    // The squiggle goes on the attribute rather than the whole method, because
+    // the attribute is what the author wrote and expects to do something. Both
+    // the short and the Attribute suffixed spelling are matched.
+    private static SyntaxNode? TemplateAttributeNode(
+        MethodDeclarationSyntax methodDeclaration,
+        string attributeName
+    )
+    {
+        var attribute = methodDeclaration
+            .AttributeLists.SelectMany(list => list.Attributes)
+            .FirstOrDefault(syntax =>
+                syntax.IsNamedAttribute($"Cutout.{attributeName}")
+                || syntax.IsNamedAttribute($"Cutout.{attributeName}Attribute")
             );
+
+        return attribute is null ? methodDeclaration : attribute;
     }
 
     private static IEnumerable<Result<TemplateMethodDetails>> BuildTemplateDetailsFromFile(
@@ -158,8 +243,19 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         CancellationToken token
     )
     {
-        var methodLookup = BuildFileTemplateLookup(ctx.Methods, token);
+        var decorated = BuildFileTemplateLookup(ctx.Methods, token);
         var matchedMethods = new HashSet<string>(StringComparer.Ordinal);
+
+        // an attribute on a method that cannot be a template is the author's
+        // mistake rather than the file's, so it is reported on the method once
+        foreach (
+            var failure in decorated
+                .Values.Where(entry => entry.ShapeFailure is not null)
+                .Select(entry => entry.ShapeFailure!)
+        )
+        {
+            yield return failure;
+        }
 
         foreach (var file in ctx.Static.Files)
         {
@@ -177,13 +273,19 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            if (!methodLookup.TryGetValue(method, out var methodContext))
+            if (!decorated.TryGetValue(method, out var entry))
             {
                 // the additional file has no syntax tree, so the squiggle goes
                 // on the option line that named the missing method
                 yield return GenerationError.AtFile(
                     TemplateConfigFailure,
-                    UnmatchedTemplateFile(file.Path, method, methodLookup.Keys),
+                    UnmatchedTemplateFile(
+                        file.Path,
+                        method,
+                        decorated
+                            .Values.Where(entry => entry.ShapeFailure is null)
+                            .Select(entry => entry.Name)
+                    ),
                     file.Path,
                     text,
                     TemplateMethodSpan(text)
@@ -191,12 +293,18 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
+            if (entry.ShapeFailure is not null)
+            {
+                // CUTOUT007 already says what is wrong with the method
+                continue;
+            }
+
             matchedMethods.Add(method);
 
             yield return BuildTemplateDetailsFromSyntax(
-                methodContext.SemanticModel,
-                methodContext.MethodDeclaration,
-                methodContext.MethodSymbol,
+                entry.Context.SemanticModel,
+                entry.Context.MethodDeclaration,
+                entry.Context.MethodSymbol,
                 text.ToString(),
                 token,
                 file.Path,
@@ -204,17 +312,16 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             );
         }
 
-        foreach (var entry in methodLookup)
+        foreach (var entry in decorated.Values)
         {
-            if (matchedMethods.Contains(entry.Key))
+            if (entry.ShapeFailure is not null || matchedMethods.Contains(entry.Name))
             {
                 continue;
             }
 
-            yield return FirebreakPipeline.Fail<TemplateMethodDetails>(
-                MissingTemplateFile,
-                $"{entry.Key} is decorated with [FileTemplateAttribute] but no additional file has template_method set to it",
-                entry.Value.MethodDeclaration
+            yield return MissingTemplateFile.Fail(
+                $"{entry.Name} is decorated with [FileTemplateAttribute] but no additional file has template_method set to it",
+                entry.Context.MethodDeclaration
             );
         }
     }
@@ -232,12 +339,12 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             : null;
     }
 
-    private static Dictionary<string, MethodContext> BuildFileTemplateLookup(
+    private static Dictionary<string, DecoratedMethod> BuildFileTemplateLookup(
         ImmutableArray<GeneratorAttributeSyntaxContext> methods,
         CancellationToken token
     )
     {
-        var lookup = new Dictionary<string, MethodContext>(StringComparer.Ordinal);
+        var lookup = new Dictionary<string, DecoratedMethod>(StringComparer.Ordinal);
 
         foreach (var context in methods)
         {
@@ -253,15 +360,23 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            lookup[FullNameOf(methodSymbol)] = new MethodContext(
-                context.SemanticModel,
-                mds,
-                methodSymbol
+            var name = FullNameOf(methodSymbol);
+
+            lookup[name] = new DecoratedMethod(
+                name,
+                new MethodContext(context.SemanticModel, mds, methodSymbol),
+                TemplateMethodShapeProblem(mds, methodSymbol, "FileTemplate")
             );
         }
 
         return lookup;
     }
+
+    private sealed record DecoratedMethod(
+        string Name,
+        MethodContext Context,
+        GenerationError? ShapeFailure
+    );
 
     private sealed record MethodContext(
         SemanticModel SemanticModel,
@@ -293,6 +408,16 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
     )
     {
         var methodDeclarationSyntax = (MethodDeclarationSyntax)ctx.TargetNode;
+        var shapeProblem = TemplateMethodShapeProblem(
+            methodDeclarationSyntax,
+            ctx.TargetSymbol,
+            "Template"
+        );
+
+        if (shapeProblem is not null)
+        {
+            return shapeProblem;
+        }
 
         return FirebreakSemanticHelpers
             .GetDeclaredSymbol<IMethodSymbol>(

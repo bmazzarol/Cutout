@@ -366,6 +366,140 @@ public sealed class GeneratorFailureTests
         Assert.DoesNotContain(diagnostics, d => Is("CUTOUT006", d));
     }
 
+    [Fact(DisplayName = "A template attribute on a method that cannot be a template is reported")]
+    public void TemplateOnAMethodThatCannotBeATemplateIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial string Test(this StringBuilder builder, string name);
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "Test.Test",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "it does not return void",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("Test(this", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A template attribute on a method with no this parameter is reported")]
+    public void TemplateWithoutThisParameterIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(string name);
+            }
+            """
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "it has no this parameter",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A file template on a method that cannot be a template is reported")]
+    public void FileTemplateOnAMethodThatCannotBeATemplateIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(string name);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("hello {{ name }}"))],
+            "Test.Test"
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "it has no this parameter",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+
+        // the file is not the problem, so the file is not blamed for it
+        Assert.DoesNotContain(diagnostics, d => Is("CUTOUT005", d));
+        Assert.DoesNotContain(diagnostics, d => Is("CUTOUT006", d));
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("HintName: Test.Test", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A template attribute on a method that is not partial is reported")]
+    public void TemplateOnNonPartialMethodIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static void Test(this StringBuilder builder, string name)
+                {
+                    builder.Append(name);
+                }
+            }
+            """
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT007", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "it is not partial",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("HintName: Test.Test", StringComparison.Ordinal)
+        );
+    }
+
     private sealed class TemplateMethodOptions(string method) : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
