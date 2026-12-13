@@ -45,6 +45,18 @@
       />
     </ItemGroup>
   </Target>
+  <!--
+    @(Analyzer) only exists after a compile, so packing without building would
+    ship a generator with no private dependency and leave consumers with CS8784.
+    A package that cannot run is worse than no package, so the pack is refused.
+  -->
+  <Target
+    Name="GuardGeneratorDependencies"
+    BeforeTargets="Pack"
+    Condition="'$(IsPackable)' == 'true' AND '@(Analyzer)' == ''"
+  >
+    <Error Text="Cutout packs the generator's private dependency, Firebreak.dll, from the analyzer references a compile produces. Run dotnet pack without --no-build." />
+  </Target>
   <ItemGroup>
     <None Include="..\scissors-icon.png" Pack="true" PackagePath="\" />
   </ItemGroup>
