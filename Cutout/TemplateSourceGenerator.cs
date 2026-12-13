@@ -130,8 +130,6 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             BuildTemplateDetails
         );
 
-        context.RegisterSourceOutput(attributeTemplateProvider.Collect(), GenerateTemplates);
-
         // external config-based template methods
         var embeddedFiles = context.AdditionalTextsProvider.Select((file, _) => file).Collect();
         var configProvider = context.AnalyzerConfigOptionsProvider.Select((options, _) => options);
@@ -148,7 +146,19 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             .Combine(fileTemplateAttributeProvider)
             .SelectMany(BuildTemplateDetailsFromFile);
 
-        context.RegisterSourceOutput(fileTemplateProvider.Collect(), GenerateTemplates);
+        // Both kinds of template come out of the same generator, so a name
+        // claimed by an inline template has to be seen by a file backed one.
+        // Roslyn rejects a duplicate hint name across the outputs of a
+        // generator, so the collision is claimed here rather than left to the
+        // driver to crash on.
+        var allTemplates = attributeTemplateProvider
+            .Collect()
+            .Combine(fileTemplateProvider.Collect());
+
+        context.RegisterSourceOutput(
+            allTemplates,
+            (ctx, templates) => GenerateTemplates(ctx, templates.Item1, templates.Item2)
+        );
     }
 
     /// <summary>
@@ -247,12 +257,9 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         var matchedMethods = new HashSet<string>(StringComparer.Ordinal);
 
         // an attribute on a method that cannot be a template is the author's
-        // mistake rather than the file's, so it is reported on the method once
-        foreach (
-            var failure in decorated
-                .Values.Where(entry => entry.ShapeFailure is not null)
-                .Select(entry => entry.ShapeFailure!)
-        )
+        // mistake rather than the file's, and every declaration that has one is
+        // reported, even when an overload with the same name is usable
+        foreach (var failure in decorated.ShapeFailures)
         {
             yield return failure;
         }
@@ -273,7 +280,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            if (!decorated.TryGetValue(method, out var entry))
+            if (!decorated.Templates.TryGetValue(method, out var entry))
             {
                 // the additional file has no syntax tree, so the squiggle goes
                 // on the option line that named the missing method
@@ -283,7 +290,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                         file.Path,
                         method,
                         decorated
-                            .Values.Where(entry => entry.ShapeFailure is null)
+                            .Templates.Values.Where(entry => entry.ShapeFailure is null)
                             .Select(entry => entry.Name)
                     ),
                     file.Path,
@@ -312,7 +319,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             );
         }
 
-        foreach (var entry in decorated.Values)
+        foreach (var entry in decorated.Templates.Values)
         {
             if (entry.ShapeFailure is not null || matchedMethods.Contains(entry.Name))
             {
@@ -339,12 +346,16 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             : null;
     }
 
-    private static Dictionary<string, DecoratedMethod> BuildFileTemplateLookup(
+    // Overloads collapse onto one name, so the lookup keeps the declaration that
+    // can actually be generated from while every shape failure is still reported
+    // against the declaration that produced it.
+    private static FileTemplateLookup BuildFileTemplateLookup(
         ImmutableArray<GeneratorAttributeSyntaxContext> methods,
         CancellationToken token
     )
     {
         var lookup = new Dictionary<string, DecoratedMethod>(StringComparer.Ordinal);
+        var failures = new List<GenerationError>();
 
         foreach (var context in methods)
         {
@@ -361,21 +372,44 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             }
 
             var name = FullNameOf(methodSymbol);
-
-            lookup[name] = new DecoratedMethod(
+            var shapeFailure = TemplateMethodShapeProblem(mds, methodSymbol, "FileTemplate");
+            var decorated = new DecoratedMethod(
                 name,
                 new MethodContext(context.SemanticModel, mds, methodSymbol),
-                TemplateMethodShapeProblem(mds, methodSymbol, "FileTemplate")
+                shapeFailure
             );
+
+            if (shapeFailure is not null)
+            {
+                failures.Add(shapeFailure);
+            }
+
+            // a declaration that cannot be a template must not push out one that
+            // can be generated from
+            if (
+                lookup.TryGetValue(name, out var existing)
+                && existing.ShapeFailure is null
+                && shapeFailure is not null
+            )
+            {
+                continue;
+            }
+
+            lookup[name] = decorated;
         }
 
-        return lookup;
+        return new FileTemplateLookup(lookup, failures.ToImmutableArray());
     }
 
     private sealed record DecoratedMethod(
         string Name,
         MethodContext Context,
         GenerationError? ShapeFailure
+    );
+
+    private sealed record FileTemplateLookup(
+        Dictionary<string, DecoratedMethod> Templates,
+        ImmutableArray<GenerationError> ShapeFailures
     );
 
     private sealed record MethodContext(
@@ -576,12 +610,20 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
     /// </summary>
     private static void GenerateTemplates(
         SourceProductionContext context,
-        ImmutableArray<Result<TemplateMethodDetails>> results
+        ImmutableArray<Result<TemplateMethodDetails>> attributeTemplates,
+        ImmutableArray<Result<TemplateMethodDetails>> fileTemplates
     )
     {
+        // one registry for the whole pass: inline templates and file backed
+        // templates render into the same set of files
         var hintNames = new HintNameRegistry();
 
-        foreach (var result in results)
+        foreach (var result in attributeTemplates)
+        {
+            GenerateTemplate(context, hintNames, result);
+        }
+
+        foreach (var result in fileTemplates)
         {
             GenerateTemplate(context, hintNames, result);
         }

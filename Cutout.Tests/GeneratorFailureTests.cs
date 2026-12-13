@@ -462,7 +462,7 @@ public sealed class GeneratorFailureTests
         Assert.DoesNotContain(diagnostics, d => Is("CUTOUT006", d));
         Assert.DoesNotContain(
             generated,
-            text => text.Contains("HintName: Test.Test", StringComparison.Ordinal)
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
         );
     }
 
@@ -496,7 +496,7 @@ public sealed class GeneratorFailureTests
 
         Assert.DoesNotContain(
             generated,
-            text => text.Contains("HintName: Test.Test", StringComparison.Ordinal)
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
         );
     }
 
@@ -541,6 +541,121 @@ public sealed class GeneratorFailureTests
         Assert.DoesNotContain(
             generated,
             text => text.Contains("goodbye", StringComparison.Ordinal)
+        );
+        Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
+    }
+
+    [Fact(
+        DisplayName = "An inline template and a file template that render to the same file are reported"
+    )]
+    public void InlineAndFileTemplatesThatCollideAreReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(this StringBuilder builder, string name);
+
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder, int count);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("goodbye {{ count }}"))],
+            "Test.Test"
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var collision = diagnostics.FirstOrDefault(d => Is("FB0002", d));
+        Assert.NotNull(collision);
+        Assert.Contains(
+            "Test.Test.g.cs",
+            collision.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(Location.None, collision.Location);
+
+        Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("goodbye", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "Every file template that cannot be a template is reported")]
+    public void EveryFileTemplateShapeFailureIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(string name);
+
+                [FileTemplate]
+                public static partial void Test(int count);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("hello {{ name }}"))],
+            "Test.Test"
+        );
+
+        var shapeFailures = diagnostics.Where(d => Is("CUTOUT007", d)).ToList();
+        Assert.Equal(2, shapeFailures.Count);
+
+        foreach (var failure in shapeFailures)
+        {
+            Assert.NotEqual(Location.None, failure.Location);
+        }
+
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A file template that cannot be a template does not hide one that can")]
+    public void InvalidFileTemplateOverloadDoesNotHideTheValidOne()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(string name);
+
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder, int count);
+            }
+            """,
+            [new TestAdditionalFile("greet.txt", SourceText.From("hello {{ count }}"))],
+            "Test.Test"
+        );
+
+        Assert.Contains(
+            diagnostics,
+            d =>
+                Is("CUTOUT007", d)
+                && d.GetMessage(CultureInfo.InvariantCulture)
+                    .Contains("no this parameter", StringComparison.Ordinal)
+        );
+
+        Assert.Contains(
+            generated,
+            text => text.Contains("public static partial void Test(", StringComparison.Ordinal)
         );
         Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
     }
