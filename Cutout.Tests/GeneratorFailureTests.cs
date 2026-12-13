@@ -500,6 +500,51 @@ public sealed class GeneratorFailureTests
         );
     }
 
+    [Fact(DisplayName = "Two templates that render to the same file are reported, not crashed on")]
+    public void DuplicateGeneratedFileNamesAreReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {{ name }}")]
+                public static partial void Test(this StringBuilder builder, string name);
+
+                [Template("goodbye {{ count }}")]
+                public static partial void Test(this StringBuilder builder, int count);
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var collisions = diagnostics.Where(d => Is("FB0002", d)).ToList();
+        Assert.Equal(2, collisions.Count);
+        Assert.Contains(
+            "Test.Test.g.cs",
+            collisions[0].GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+        Assert.NotEqual(Location.None, collisions[0].Location);
+
+        Assert.Equal(
+            1,
+            generated.Count(text =>
+                text.Contains("public static partial void Test(", StringComparison.Ordinal)
+            )
+        );
+
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("goodbye", StringComparison.Ordinal)
+        );
+        Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
+    }
+
     private sealed class TemplateMethodOptions(string method) : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>

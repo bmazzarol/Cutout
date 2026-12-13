@@ -130,7 +130,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             BuildTemplateDetails
         );
 
-        context.RegisterSourceOutput(attributeTemplateProvider, GenerateTemplate);
+        context.RegisterSourceOutput(attributeTemplateProvider.Collect(), GenerateTemplates);
 
         // external config-based template methods
         var embeddedFiles = context.AdditionalTextsProvider.Select((file, _) => file).Collect();
@@ -148,7 +148,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             .Combine(fileTemplateAttributeProvider)
             .SelectMany(BuildTemplateDetailsFromFile);
 
-        context.RegisterSourceOutput(fileTemplateProvider, GenerateTemplate);
+        context.RegisterSourceOutput(fileTemplateProvider.Collect(), GenerateTemplates);
     }
 
     /// <summary>
@@ -569,21 +569,44 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         );
     }
 
+    /// <summary>
+    /// Emits every template built in this pass. The hint names are claimed per
+    /// pass, so two template methods that render to the same file name are
+    /// reported instead of crashing the generator.
+    /// </summary>
+    private static void GenerateTemplates(
+        SourceProductionContext context,
+        ImmutableArray<Result<TemplateMethodDetails>> results
+    )
+    {
+        var hintNames = new HintNameRegistry();
+
+        foreach (var result in results)
+        {
+            GenerateTemplate(context, hintNames, result);
+        }
+    }
+
     private static void GenerateTemplate(
         SourceProductionContext context,
+        HintNameRegistry hintNames,
         Result<TemplateMethodDetails> result
     )
     {
         if (result.Try(out var details))
         {
-            EmitTemplate(context, details);
+            EmitTemplate(context, hintNames, details);
             return;
         }
 
         context.ReportDiagnostics(result);
     }
 
-    private static void EmitTemplate(SourceProductionContext context, TemplateMethodDetails details)
+    private static void EmitTemplate(
+        SourceProductionContext context,
+        HintNameRegistry hintNames,
+        TemplateMethodDetails details
+    )
     {
         var methodDetails = details.MethodDetails;
         var hintName = $"{details.ClassDetails.Name}.{methodDetails.Name}";
@@ -593,23 +616,27 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         );
 
         context.AddSourceOrReport(
+            hintNames,
             $"{hintName}.g.cs",
             FirebreakPipeline.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: false),
                 methodDetails.MethodDeclaration,
                 GeneratorFailure,
                 messageArgs
-            )
+            ),
+            methodDetails.MethodDeclaration
         );
 
         context.AddSourceOrReport(
+            hintNames,
             $"{hintName}.wsr.g.cs",
             FirebreakPipeline.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: true),
                 methodDetails.MethodDeclaration,
                 GeneratorFailure,
                 messageArgs
-            )
+            ),
+            methodDetails.MethodDeclaration
         );
     }
 
