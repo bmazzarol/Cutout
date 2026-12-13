@@ -304,6 +304,45 @@ public sealed class GeneratorFailureTests
         Assert.DoesNotContain(diagnostics, d => Is("CS8799", d));
     }
 
+    [Fact(DisplayName = "A template file that cannot be parsed is reported in that file")]
+    public void FileTemplateParseFailureIsLocatedInTheFile()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder);
+            }
+            """,
+            [
+                new TestAdditionalFile(
+                    "broken.txt",
+                    SourceText.From("hello {% if name %}\n{{ name }}\n")
+                )
+            ],
+            "Test.Test"
+        );
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT001", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "broken.txt",
+            diagnostic.Location.GetLineSpan().Path,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "Test.Test",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
     [Fact(DisplayName = "An additional file that is not a cutout template is left alone")]
     public void UnrelatedAdditionalFilesAreNotReported()
     {

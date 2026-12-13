@@ -45,3 +45,16 @@ generating nothing:
 Additional files that say nothing about `template_method` are ignored. Additional
 files are shared with every generator in the compilation, so a file belonging to
 another generator is not a cutout template and is not reported.
+
+## When the template does not parse
+
+A template file that cannot be parsed is reported in that file, at the token the
+parser stopped on. An additional file has no syntax tree, so Cutout works the
+line and character out of the file's text:
+
+```text
+Templates/Greet.txt(2,1): error CUTOUT001: Failed to parse the template for Templates.Greet: Unexpected end of file, expected an end block
+```
+
+The method declaration is not squiggled, because the method is fine. The template
+is not.

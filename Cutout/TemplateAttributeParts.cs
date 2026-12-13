@@ -1,8 +1,10 @@
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
+using Cutout.Exceptions;
 using Firebreak;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Text;
 
 namespace Cutout;
 
@@ -28,22 +30,59 @@ internal sealed record TemplateAttributeParts
         string template,
         SyntaxNode origin,
         MethodDetails methodDetails,
-        DiagnosticDescriptor descriptor
+        DiagnosticDescriptor descriptor,
+        string? path = null,
+        SourceText? content = null
     )
     {
         var text = template ?? string.Empty;
+        var messageArgs = ImmutableArray.Create(
+            methodDetails.ClassName,
+            methodDetails.Name ?? string.Empty
+        );
 
         return FirebreakPipeline.Capture(
             () =>
             {
-                var tokens = Lexer.Tokenize(text);
-                var tokensWithWsSuppressed = Lexer.ApplyWhitespaceSuppression(tokens);
-                var syntaxes = Parser.Parse(tokensWithWsSuppressed, text);
-                return new TemplateAttributeParts(text, syntaxes);
+                try
+                {
+                    var tokens = Lexer.Tokenize(text);
+                    var tokensWithWsSuppressed = Lexer.ApplyWhitespaceSuppression(tokens);
+                    var syntaxes = Parser.Parse(tokensWithWsSuppressed, text);
+                    return new TemplateAttributeParts(text, syntaxes);
+                }
+                catch (ParseException ex) when (path is not null && content is not null)
+                {
+                    // a template in an additional file has no syntax tree, so the
+                    // squiggle goes on the token the parser stumbled on
+                    throw new LocatedFailureException(
+                        descriptor.FailFile(
+                            ex.Message,
+                            path,
+                            content,
+                            FailureSpan(ex.Token, content),
+                            messageArgs.Add(ex.Message)
+                        )
+                    );
+                }
             },
             origin,
             descriptor,
-            ImmutableArray.Create(methodDetails.ClassName, methodDetails.Name ?? string.Empty)
+            messageArgs
+        );
+    }
+
+    private static TextSpan FailureSpan(Token token, SourceText content)
+    {
+        if (token.Type is TokenType.Eof || token.Start.Offset < 0)
+        {
+            var last = Math.Max(content.Length - 1, 0);
+            return new TextSpan(last, 1);
+        }
+
+        return new TextSpan(
+            token.Start.Offset,
+            Math.Max(token.End.Offset - token.Start.Offset + 1, 1)
         );
     }
 

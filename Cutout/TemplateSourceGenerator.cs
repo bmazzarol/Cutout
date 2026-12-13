@@ -198,7 +198,9 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 methodContext.MethodDeclaration,
                 methodContext.MethodSymbol,
                 text.ToString(),
-                token
+                token,
+                file.Path,
+                text
             );
         }
 
@@ -315,7 +317,9 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         MethodDeclarationSyntax methodDeclarationSyntax,
         IMethodSymbol methodSymbol,
         string? template,
-        CancellationToken token
+        CancellationToken token,
+        string? templatePath = null,
+        SourceText? templateContent = null
     )
     {
         // get all usings
@@ -343,7 +347,9 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 methodDetails,
                 methodDeclarationSyntax,
                 template,
-                token
+                token,
+                templatePath,
+                templateContent
             )
             .Map(attributeDetails => new TemplateMethodDetails(
                 Namespace: NamespaceOf(methodSymbol),
@@ -376,12 +382,20 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         MethodDetails methodDetails,
         MethodDeclarationSyntax methodDeclarationSyntax,
         string? template,
-        CancellationToken token
+        CancellationToken token,
+        string? templatePath = null,
+        SourceText? templateContent = null
     )
     {
         if (template is not null && !string.IsNullOrWhiteSpace(template))
         {
-            return ParseTemplate(template, methodDeclarationSyntax, methodDetails);
+            return ParseTemplate(
+                template,
+                methodDeclarationSyntax,
+                methodDetails,
+                templatePath,
+                templateContent
+            );
         }
 
         var attribute = methodDeclarationSyntax
@@ -415,10 +429,19 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
     private static Result<TemplateAttributeParts> ParseTemplate(
         string template,
         SyntaxNode origin,
-        MethodDetails methodDetails
+        MethodDetails methodDetails,
+        string? path = null,
+        SourceText? content = null
     )
     {
-        return TemplateAttributeParts.Parse(template, origin, methodDetails, TemplateParseFailure);
+        return TemplateAttributeParts.Parse(
+            template,
+            origin,
+            methodDetails,
+            TemplateParseFailure,
+            path,
+            content
+        );
     }
 
     private static void GenerateTemplate(
