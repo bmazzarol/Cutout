@@ -107,4 +107,12 @@
   <ItemGroup>
     <AdditionalFiles Include="**/*.Source.cs" />
   </ItemGroup>
+  <!--
+    the attribute and the render helpers are handed to consumers as generated
+    source, so compiling them into Cutout.dll as well only gives the same type
+    twice and CS0436 in every project that references this one
+  -->
+  <ItemGroup>
+    <Compile Remove="**/*.Source.cs" />
+  </ItemGroup>
 </Project>
