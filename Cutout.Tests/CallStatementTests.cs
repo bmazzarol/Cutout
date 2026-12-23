@@ -44,6 +44,33 @@ public static partial class CallTemplates
             """
     )]
     public static partial void Case5(this StringBuilder builder, Product product);
+
+    // A plain C# helper, not a template: it appends straight into the builder,
+    // and Cutout calls it without allocating the string a string returning
+    // helper would hand back.
+    internal static void SafeName(StringBuilder builder, string name)
+    {
+        for (var i = 0; i < name.Length; i++)
+        {
+            var character = name[i];
+            builder.Append(char.IsLetterOrDigit(character) || character == '_' ? character : '_');
+        }
+    }
+
+    private const string CallExample6 = "class {% call SafeName(product.Title) %}";
+
+    [Template(CallExample6)]
+    public static partial void Case6(this StringBuilder builder, Product product);
+
+    private const string CallExample7 = """
+        An indented call,
+        ```
+            {% call SafeName(product.Title) %}
+        ```
+        """;
+
+    [Template(CallExample7)]
+    public static partial void Case7(this StringBuilder builder, Product product);
 }
 
 public sealed class CallStatementTests
@@ -61,6 +88,9 @@ public sealed class CallStatementTests
         """
             [Template("Some text before {% call Case2(product) %}")]
             public static partial void Test(this StringBuilder builder, string product);
+
+            [Template("The product is {{ product }}")]
+            public static partial void Case2(this StringBuilder builder, string product);
             """.VerifyTemplate();
 
     [Fact(DisplayName = "A call argument with a comma inside an interpolation hole is preserved")]
@@ -68,6 +98,9 @@ public sealed class CallStatementTests
         """
             [Template("{% call Case2($\"{new { Value = \"a,b\" } }\") %}")]
             public static partial void Test(this StringBuilder builder);
+
+            [Template("The value is {{ value }}")]
+            public static partial void Case2(this StringBuilder builder, string value);
             """.VerifyTemplate();
 
     [Fact(DisplayName = "A call statement with leading whitespace can used")]
@@ -107,4 +140,57 @@ public sealed class CallStatementTests
             builder.ToString()
         );
     }
+
+    [Fact(DisplayName = "A plain C# helper can be called from a template")]
+    public void Case6()
+    {
+        var builder = new StringBuilder();
+        builder.Case6(new CallTemplates.Product("Awesome Shoes"));
+        Assert.Equal("class Awesome_Shoes", builder.ToString());
+    }
+
+    [Fact(DisplayName = "A plain C# helper is called without the whitespace argument")]
+    public void Case7()
+    {
+        var builder = new StringBuilder();
+        builder.Case7(new CallTemplates.Product("Awesome Shoes"));
+        Assert.Equal(
+            """
+            An indented call,
+            ```
+                Awesome_Shoes
+            ```
+            """,
+            builder.ToString()
+        );
+    }
+
+    [Fact(DisplayName = "Case6 produces the expected source")]
+    public Task Case6a() =>
+        """
+            [Template("class {% call SafeName(product) %}")]
+            public static partial void Test(this StringBuilder builder, string product);
+
+            internal static void SafeName(StringBuilder builder, string name)
+            {
+                builder.Append(name);
+            }
+            """.VerifyTemplate();
+
+    [Fact(
+        DisplayName = "A plain helper called with leading whitespace produces the expected source"
+    )]
+    public Task Case7a() =>
+        """
+            [Template(@"An indented call,
+            ```
+                {% call SafeName(product) %}
+            ```")]
+            public static partial void Test(this StringBuilder builder, string product);
+
+            internal static void SafeName(StringBuilder builder, string name)
+            {
+                builder.Append(name);
+            }
+            """.VerifyTemplate();
 }

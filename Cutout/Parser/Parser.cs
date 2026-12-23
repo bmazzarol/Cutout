@@ -271,7 +271,26 @@ internal static partial class Parser
         // the builder and the whitespace argument; there is no per-parameter
         // split, so quotes, interpolation holes and brace depth never need
         // tracking here.
-        syntax = new Syntax.CallStatement(functionName, paramString.Trim());
+        //
+        // The offsets bracket the call inside the template text so a call that
+        // cannot be resolved is reported at the call itself when the template
+        // lives in a file. Trailing whitespace before the exit token is not
+        // part of the call.
+        var lastContentIndex = blockContext.ExitIndex - 1;
+        while (
+            lastContentIndex > blockContext.IdentifierIndex
+            && context.Tokens[lastContentIndex].Type is TokenType.Whitespace or TokenType.Newline
+        )
+        {
+            lastContentIndex--;
+        }
+
+        syntax = new Syntax.CallStatement(
+            functionName,
+            paramString.Trim(),
+            context.Tokens[blockContext.IdentifierIndex].Start.Offset,
+            context.Tokens[lastContentIndex].End.Offset
+        );
         return true;
     }
 

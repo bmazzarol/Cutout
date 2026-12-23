@@ -660,6 +660,140 @@ public sealed class GeneratorFailureTests
         Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "A call to a method that does not exist is reported at the template")]
+    public void UnresolvedCallIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call Missing() %}")]
+                public static partial void Test(this StringBuilder builder);
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "Missing",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+
+        // the template that could not be resolved produces no source
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("void Test(this", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A call to a method that does not take the builder first is reported")]
+    public void CallWithWrongFirstParameterIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call Wrong() %}")]
+                public static partial void Test(this StringBuilder builder);
+
+                private static void Wrong(int value) { }
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "StringBuilder",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A call to an instance method is reported")]
+    public void CallToInstanceMethodIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call Helpers.Instance() %}")]
+                public static partial void Test(this StringBuilder builder);
+            }
+
+            internal class Helpers
+            {
+                public void Instance(StringBuilder builder) { }
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "static",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A file template call that cannot be resolved is located in the file")]
+    public void FileTemplateCallIsLocatedInTheFile()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder);
+            }
+            """,
+            [new TestAdditionalFile("call.txt", SourceText.From("hello {% call Missing() %}\n"))],
+            "Test.Test"
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "call.txt",
+            diagnostic.Location.GetLineSpan().Path,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "Missing",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
     private sealed class TemplateMethodOptions(string method) : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>

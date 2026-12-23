@@ -1,7 +1,7 @@
 # Call Statement
 
-`call` invokes another template method. The called method must also carry
-`[Cutout.Template]`, and the arguments are ordinary C# expressions.
+`call` invokes another template method or a plain C# helper. The arguments are
+ordinary C# expressions.
 
 ## Syntax
 
@@ -24,6 +24,37 @@ With `title` set to `Awesome Shoes` the builder contains,
 ```text
 Some text before The product title is Awesome Shoes
 ```
+
+## Plain C# helpers
+
+The target does not have to be a template method. Any `static` method whose
+first parameter is the `StringBuilder` the template writes into can be called,
+so a helper that renders into the builder directly needs no template of its own
+and allocates no intermediate string:
+
+```c#
+public static void SafeName(StringBuilder builder, string name)
+{
+    // appends straight into builder
+}
+```
+
+```c#
+[Cutout.Template("file static class {% call SafeName(target.TypeName) %}")]
+public static partial void Render(this StringBuilder builder, Target target);
+```
+
+The generated method calls `SafeName(builder, target.TypeName)`.
+
+The whitespace argument is only handed to a Cutout template method, because only
+a template method grows the whitespace receiver overload. A plain helper writes
+what it writes, and the call site's indentation is not applied to its output;
+if the helper must honour the surrounding indentation, make it a template
+method.
+
+A target that cannot be called is reported as
+[(CUTOUT008)](../rules/CUTOUT008.md) at the call, rather than emitted as a call
+the consumer's compiler rejects.
 
 ## Nested calls
 

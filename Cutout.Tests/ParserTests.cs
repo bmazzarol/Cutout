@@ -306,6 +306,8 @@ public class ParserTests
         var callStatement = Assert.IsType<Syntax.CallStatement>(item);
         Assert.Equal("function", callStatement.Name);
         Assert.Equal("arg1, arg2", callStatement.Arguments);
+        Assert.Equal(3, callStatement.Start);
+        Assert.Equal(27, callStatement.End);
     }
 
     [Fact(DisplayName = "A call statement can be parsed (no arguments)")]
@@ -319,6 +321,8 @@ public class ParserTests
         var callStatement = Assert.IsType<Syntax.CallStatement>(item);
         Assert.Equal("function", callStatement.Name);
         Assert.Equal("", callStatement.Arguments);
+        Assert.Equal(3, callStatement.Start);
+        Assert.Equal(17, callStatement.End);
     }
 
     [Fact(DisplayName = "A call statement function part throws an error")]
