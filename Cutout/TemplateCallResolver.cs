@@ -30,6 +30,10 @@ internal static class TemplateCallResolver
 {
     private const string BuilderTypeDisplay = "System.Text.StringBuilder";
 
+    // Marks the inserted probe method so it can be found again without a name
+    // lookup that a user member of the same name would collide with.
+    private static readonly SyntaxAnnotation ProbeAnnotation = new("CutoutCallProbe");
+
     /// <summary>
     /// Resolves every call in the template. The template is unchanged when it
     /// carries no call; each resolved call carries the outcome the renderer
@@ -135,7 +139,7 @@ internal static class TemplateCallResolver
                 continue;
             }
 
-            call.Resolution = new Syntax.ResolvedCall(IsCutoutTemplate(method!));
+            call.Resolution = new Syntax.ResolvedCall(HasWhitespaceOverload(method!));
         }
 
         return errors.Count == 0 ? details : EquatableArray<GenerationError>.Create(errors);
@@ -207,6 +211,8 @@ internal static class TemplateCallResolver
             return null;
         }
 
+        probeMethod = probeMethod.WithAdditionalAnnotations(ProbeAnnotation);
+
         // A method is always declared inside a type declaration, and the copy
         // has to stay in the position the original held.
         var containingType =
@@ -245,14 +251,13 @@ internal static class TemplateCallResolver
 
         // Nodes only belong to a tree once they are inside it, and only
         // in-tree nodes can be queried, so the probe method is read back from
-        // the tree rather than kept from the parse.
+        // the tree rather than kept from the parse. The annotation, not the
+        // name, picks it out: a user method of the same name is no collision.
         var embedded = probeTree
             .GetRoot()
             .DescendantNodes()
             .OfType<MethodDeclarationSyntax>()
-            .Single(method =>
-                string.Equals(method.Identifier.Text, "__CutoutCallProbe", StringComparison.Ordinal)
-            );
+            .Single(method => method.HasAnnotation(ProbeAnnotation));
 
         return (probeModel, embedded);
     }
@@ -394,6 +399,27 @@ internal static class TemplateCallResolver
             null,
             Locate($"no method named '{call.Name}' that a template can call could be resolved")
         );
+    }
+
+    // A Cutout template method is the only method Cutout generates a
+    // whitespace receiver overload for, and that generated overload is not part
+    // of the compilation the probe sees, so the test is the attribute. It is
+    // checked across the method's same-named siblings as well: when a template
+    // overload shares the name the two-argument probe bound to a plain helper,
+    // the whitespace argument still has to be emitted so an indented call keeps
+    // binding to the generated template overload instead of silently dropping
+    // onto the helper.
+    private static bool HasWhitespaceOverload(IMethodSymbol method)
+    {
+        foreach (var member in method.ContainingType.GetMembers(method.Name))
+        {
+            if (member is IMethodSymbol sibling && IsCutoutTemplate(sibling))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static bool TakesBuilderFirst(

@@ -218,4 +218,38 @@ public sealed class CallStatementTests
                 builder.Append(name);
             }
             """.VerifyTemplate();
+
+    [Fact(DisplayName = "A user method with the probe's name does not break call resolution")]
+    public Task UserMethodNamedLikeProbeResolves() =>
+        """
+            [Template("hello {% call Helper(x) %}")]
+            public static partial void Test(this StringBuilder builder, string x);
+
+            internal static void Helper(StringBuilder builder, string x)
+            {
+                builder.Append(x);
+            }
+
+            // A user member that collides with the name Cutout gives its probe.
+            // Resolution finds the probe by its marker, not by the name.
+            internal static void __CutoutCallProbe() { }
+            """.VerifyTemplate();
+
+    [Fact(
+        DisplayName = "A template overload beside a same-named helper keeps the whitespace dispatch"
+    )]
+    public Task TemplateOverloadKeepsWhitespaceDispatch() =>
+        """
+            [Template(@"hello
+                {% call Foo(product) %}")]
+            public static partial void Test(this StringBuilder builder, string product);
+
+            [Template("the object is {{ value }}")]
+            public static partial void Foo(this StringBuilder builder, object value);
+
+            internal static void Foo(StringBuilder builder, string value)
+            {
+                builder.Append(value);
+            }
+            """.VerifyTemplate();
 }
