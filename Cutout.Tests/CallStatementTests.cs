@@ -71,6 +71,17 @@ public static partial class CallTemplates
 
     [Template(CallExample7)]
     public static partial void Case7(this StringBuilder builder, Product product);
+
+    private const string CallExample8 =
+        "{% if useFirst %}{% call SafeName(first) %}{% else %}{% call SafeName(second) %}{% end %}";
+
+    [Template(CallExample8)]
+    public static partial void Case8(
+        this StringBuilder builder,
+        bool useFirst,
+        string first,
+        string second
+    );
 }
 
 public sealed class CallStatementTests
@@ -149,7 +160,9 @@ public sealed class CallStatementTests
         Assert.Equal("class Awesome_Shoes", builder.ToString());
     }
 
-    [Fact(DisplayName = "A plain C# helper is called without the whitespace argument")]
+    [Fact(
+        DisplayName = "A plain C# helper called with leading whitespace is not handed the whitespace"
+    )]
     public void Case7()
     {
         var builder = new StringBuilder();
@@ -163,6 +176,18 @@ public sealed class CallStatementTests
             """,
             builder.ToString()
         );
+    }
+
+    [Fact(DisplayName = "A call nested in a conditional can be used")]
+    public void Case8()
+    {
+        var builder = new StringBuilder();
+        builder.Case8(true, "a b", "c d");
+        Assert.Equal("a_b", builder.ToString());
+
+        builder.Clear();
+        builder.Case8(false, "a b", "c-d");
+        Assert.Equal("c_d", builder.ToString());
     }
 
     [Fact(DisplayName = "Case6 produces the expected source")]

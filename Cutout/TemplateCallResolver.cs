@@ -150,6 +150,31 @@ internal static class TemplateCallResolver
                 case Syntax.CallStatement call:
                     yield return call;
                     break;
+                case Syntax.IfStatement ifStatement:
+                    // an if statement keeps its else and else-if branches
+                    // outside Expressions, so they have to be walked as well
+                    foreach (var nested in EnumerateCalls(ifStatement.Expressions))
+                    {
+                        yield return nested;
+                    }
+
+                    foreach (var elseif in ifStatement.ElseIfs ?? [])
+                    {
+                        foreach (var nested in EnumerateCalls(elseif.Expressions))
+                        {
+                            yield return nested;
+                        }
+                    }
+
+                    if (ifStatement.Else is not null)
+                    {
+                        foreach (var nested in EnumerateCalls(ifStatement.Else.Expressions))
+                        {
+                            yield return nested;
+                        }
+                    }
+
+                    break;
                 case Syntax.WrappingExpressionsStatement wrapping:
                     foreach (var nested in EnumerateCalls(wrapping.Expressions))
                     {
@@ -276,27 +301,16 @@ internal static class TemplateCallResolver
 
         if (symbolInfo.Symbol is IMethodSymbol method)
         {
-            if (!method.IsStatic)
+            // The call bound. An unqualified call can only bind to a static
+            // method, so the only shape left to check is the receiver: the
+            // first argument is the builder, and it has to land on a builder
+            // parameter.
+            if (!TakesBuilderFirst(method, stringBuilderType, ambientBuilderType))
             {
                 return (
                     null,
                     Locate(
-                        $"the method '{call.Name}' called from a template must be static, but {method.ToDisplayString()} is an instance method"
-                    )
-                );
-            }
-
-            if (
-                method.Parameters.Length == 0
-                || !IsBuilderLike(method.Parameters[0].Type, stringBuilderType, ambientBuilderType)
-            )
-            {
-                return (
-                    null,
-                    Locate(
-                        method.Parameters.Length == 0
-                            ? $"the method '{call.Name}' called from a template takes no parameters, but a template call always passes the builder first"
-                            : $"the first parameter of '{call.Name}' must be {BuilderTypeDisplay}, the builder the template writes into, but it is {method.Parameters[0].Type.ToDisplayString()}"
+                        $"the first parameter of '{call.Name}' must be {BuilderTypeDisplay}, the builder the template writes into, but {FirstParameterDescription(method)}"
                     )
                 );
             }
@@ -304,18 +318,34 @@ internal static class TemplateCallResolver
             return (method, null);
         }
 
-        // The call did not bind. The candidates the binder considered explain
-        // why: an instance method, a first parameter that is not the builder,
-        // an ambiguous name, or arguments no overload accepts. A name that
-        // resolved to nothing at all is reported as unresolvable, or as the
-        // non-method the name turns out to be.
-        var candidates = symbolInfo.CandidateSymbols.OfType<IMethodSymbol>().ToList();
+        // The call did not bind, and Roslyn leaves the story in the candidates
+        // rather than the symbol. The expression's candidates say the name is
+        // not a method at all; the invocation's say it is a method the call
+        // form defeats.
+        var expressionInfo = probeModel.GetSymbolInfo(invocation.Expression, token);
+
+        if (
+            expressionInfo.CandidateReason == CandidateReason.NotInvocable
+            && expressionInfo.CandidateSymbols.FirstOrDefault() is { } target
+        )
+        {
+            return (
+                null,
+                Locate(
+                    $"the call target '{call.Name}' resolves to {DescribeKind(target.Kind)}, not a method"
+                )
+            );
+        }
+
+        var candidates = symbolInfo
+            .CandidateSymbols.Concat(expressionInfo.CandidateSymbols)
+            .Distinct(SymbolEqualityComparer.Default)
+            .OfType<IMethodSymbol>()
+            .ToList();
+
         if (candidates.Count > 0)
         {
-            if (
-                candidates.All(candidate => !candidate.IsStatic)
-                && symbolInfo.CandidateReason != CandidateReason.Ambiguous
-            )
+            if (candidates.All(candidate => !candidate.IsStatic))
             {
                 return (
                     null,
@@ -325,24 +355,9 @@ internal static class TemplateCallResolver
                 );
             }
 
-            if (symbolInfo.CandidateReason == CandidateReason.Ambiguous)
-            {
-                return (
-                    null,
-                    Locate(
-                        $"the call to '{call.Name}' is ambiguous between: {Signatures(candidates)}"
-                    )
-                );
-            }
-
             if (
                 candidates.All(candidate =>
-                    candidate.Parameters.Length == 0
-                    || !IsBuilderLike(
-                        candidate.Parameters[0].Type,
-                        stringBuilderType,
-                        ambientBuilderType
-                    )
+                    !TakesBuilderFirst(candidate, stringBuilderType, ambientBuilderType)
                 )
             )
             {
@@ -350,6 +365,19 @@ internal static class TemplateCallResolver
                     null,
                     Locate(
                         $"the first parameter of '{call.Name}' must be {BuilderTypeDisplay}, the builder the template writes into, but the candidates are: {Signatures(candidates)}"
+                    )
+                );
+            }
+
+            if (candidates.Count > 1)
+            {
+                // more than one static builder-first method answers the name
+                // and the call form suits all of them, so the name itself is
+                // the problem, not the arguments
+                return (
+                    null,
+                    Locate(
+                        $"the call to '{call.Name}' matches more than one method: {Signatures(candidates)}"
                     )
                 );
             }
@@ -362,32 +390,24 @@ internal static class TemplateCallResolver
             );
         }
 
-        var expressionInfo = probeModel.GetSymbolInfo(invocation.Expression, token);
-        switch (expressionInfo.Symbol)
-        {
-            case IMethodSymbol expressionMethod when !expressionMethod.IsStatic:
-                return (
-                    null,
-                    Locate(
-                        $"the method '{call.Name}' called from a template must be static, but {expressionMethod.ToDisplayString()} is an instance method"
-                    )
-                );
-            case null or IMethodSymbol:
-                return (
-                    null,
-                    Locate(
-                        $"no method named '{call.Name}' that a template can call could be resolved"
-                    )
-                );
-            default:
-                return (
-                    null,
-                    Locate(
-                        $"the call target '{call.Name}' resolves to {DescribeKind(expressionInfo.Symbol.Kind)}, not a method"
-                    )
-                );
-        }
+        return (
+            null,
+            Locate($"no method named '{call.Name}' that a template can call could be resolved")
+        );
     }
+
+    private static bool TakesBuilderFirst(
+        IMethodSymbol method,
+        ITypeSymbol? stringBuilderType,
+        ITypeSymbol? ambientBuilderType
+    ) =>
+        method.Parameters.Length > 0
+        && IsBuilderLike(method.Parameters[0].Type, stringBuilderType, ambientBuilderType);
+
+    private static string FirstParameterDescription(IMethodSymbol method) =>
+        method.Parameters.Length == 0
+            ? "it takes no parameters"
+            : $"it is {method.Parameters[0].Type.ToDisplayString()}";
 
     private static string Signatures(IEnumerable<IMethodSymbol> candidates) =>
         string.Join(", ", candidates.Select(candidate => candidate.ToDisplayString()));
