@@ -660,6 +660,289 @@ public sealed class GeneratorFailureTests
         Assert.Contains(generated, text => text.Contains("hello ", StringComparison.Ordinal));
     }
 
+    [Fact(DisplayName = "A call to a method that does not exist is reported at the template")]
+    public void UnresolvedCallIsReported()
+    {
+        var (diagnostics, generated) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call Missing() %}")]
+                public static partial void Test(this StringBuilder builder);
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "Missing",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+
+        // the template that could not be resolved produces no source
+        Assert.DoesNotContain(
+            generated,
+            text => text.Contains("void Test(this", StringComparison.Ordinal)
+        );
+    }
+
+    [Fact(DisplayName = "A call to a method that does not take the builder first is reported")]
+    public void CallWithWrongFirstParameterIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call Wrong() %}")]
+                public static partial void Test(this StringBuilder builder);
+
+                private static void Wrong(int value) { }
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "StringBuilder",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A call to an instance method is reported")]
+    public void CallToInstanceMethodIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call Helpers.Instance() %}")]
+                public static partial void Test(this StringBuilder builder);
+            }
+
+            internal class Helpers
+            {
+                public void Instance(StringBuilder builder) { }
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "static",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A file template call that cannot be resolved is located in the file")]
+    public void FileTemplateCallIsLocatedInTheFile()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [FileTemplate]
+                public static partial void Test(this StringBuilder builder);
+            }
+            """,
+            [new TestAdditionalFile("call.txt", SourceText.From("hello {% call Missing() %}\n"))],
+            "Test.Test"
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.NotEqual(Location.None, diagnostic.Location);
+        Assert.Contains(
+            "call.txt",
+            diagnostic.Location.GetLineSpan().Path,
+            StringComparison.Ordinal
+        );
+        Assert.Contains(
+            "Missing",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A call that is not a valid C# method call is reported")]
+    public void InvalidCallTextIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call Foo-Bar(x) %}")]
+                public static partial void Test(this StringBuilder builder, string x);
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "not a valid C# method call",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A call whose arguments no overload accepts is reported")]
+    public void CallWithUnmatchedArgumentsIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("hello {% call NeedsMore(x) %}")]
+                public static partial void Test(this StringBuilder builder, string x);
+
+                private static void NeedsMore(StringBuilder builder, string a, string b) { }
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        Assert.Contains(
+            "no overload",
+            diagnostic.GetMessage(CultureInfo.InvariantCulture),
+            StringComparison.Ordinal
+        );
+    }
+
+    [Fact(DisplayName = "A call colliding between two static imports is reported")]
+    public void CollidingCallIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+            using static Left.Helper;
+            using static Right.Helper;
+
+            internal static class Test
+            {
+                [Template("hello {% call Go(x) %}")]
+                public static partial void Test(this StringBuilder builder, string x);
+            }
+
+            namespace Left
+            {
+                internal static class Helper
+                {
+                    internal static void Go(StringBuilder builder, string x) { }
+                }
+            }
+
+            namespace Right
+            {
+                internal static class Helper
+                {
+                    internal static void Go(StringBuilder builder, string x) { }
+                }
+            }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var diagnostic = diagnostics.FirstOrDefault(d => Is("CUTOUT008", d));
+        Assert.NotNull(diagnostic);
+        var message = diagnostic.GetMessage(CultureInfo.InvariantCulture);
+        Assert.Contains("matches more than one method", message, StringComparison.Ordinal);
+        Assert.Contains("Left.Helper.Go", message, StringComparison.Ordinal);
+        Assert.Contains("Right.Helper.Go", message, StringComparison.Ordinal);
+    }
+
+    [Fact(DisplayName = "A call to something that is not a method is reported")]
+    public void CallToNonMethodIsReported()
+    {
+        var (diagnostics, _) = Run(
+            """
+            using System;
+            using System.Text;
+            using Cutout;
+
+            internal static class Test
+            {
+                [Template("{% call FieldName() %}{% call PropertyName() %}{% call Widget() %}")]
+                public static partial void Test(this StringBuilder builder);
+
+                private static readonly string FieldName = "";
+                private static string PropertyName => "";
+            }
+
+            internal class Widget { }
+            """
+        );
+
+        Assert.DoesNotContain(diagnostics, d => Is("AD0001", d));
+
+        var calls = diagnostics.Where(d => Is("CUTOUT008", d)).ToList();
+        Assert.Equal(3, calls.Count);
+        Assert.Contains(
+            calls,
+            d =>
+                d.GetMessage(CultureInfo.InvariantCulture)
+                    .Contains("field", StringComparison.Ordinal)
+        );
+        Assert.Contains(
+            calls,
+            d =>
+                d.GetMessage(CultureInfo.InvariantCulture)
+                    .Contains("property", StringComparison.Ordinal)
+        );
+        Assert.Contains(
+            calls,
+            d =>
+                d.GetMessage(CultureInfo.InvariantCulture)
+                    .Contains("type", StringComparison.Ordinal)
+        );
+    }
+
     private sealed class TemplateMethodOptions(string method) : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>

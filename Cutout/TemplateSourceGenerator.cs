@@ -113,6 +113,20 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             isEnabledByDefault: true
         );
 
+    /// <summary>
+    /// A <c>{% call %}</c> statement names a target a template cannot call:
+    /// the name resolves to nothing, to something that is not a method, or to
+    /// a method that is not static or does not take the builder first.
+    /// </summary>
+    internal static readonly DiagnosticDescriptor TemplateCallFailure = new DiagnosticDescriptor(
+        "CUTOUT008",
+        "Template call error",
+        "{0}",
+        DiagnosticCategory,
+        DiagnosticSeverity.Error,
+        isEnabledByDefault: true
+    );
+
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -509,7 +523,16 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 ClassDetails: classDetails,
                 MethodDetails: methodDetails,
                 AttributeDetails: attributeDetails
-            ));
+            ))
+            .FlatMap(details =>
+                TemplateCallResolver.Resolve(
+                    details,
+                    semanticModel,
+                    token,
+                    templatePath,
+                    templateContent
+                )
+            );
     }
 
     private static string FullNameOf(ISymbol methodSymbol)

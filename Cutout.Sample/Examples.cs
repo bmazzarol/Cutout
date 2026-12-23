@@ -39,4 +39,22 @@ public static partial class Examples
     public static partial void Test4(this StringBuilder builder, string parameter);
 
     #endregion
+
+    #region ExampleWithHelperCall
+
+    // A plain C# helper, not a template: it appends straight into the builder
+    // the template writes into, so a call to it allocates no intermediate
+    // string per render.
+    private static void SafeToken(StringBuilder builder, string value)
+    {
+        foreach (var character in value)
+        {
+            builder.Append(char.IsLetterOrDigit(character) ? character : '_');
+        }
+    }
+
+    [Template("token: {% call SafeToken(parameter) %}")]
+    public static partial void Test5(this StringBuilder builder, string parameter);
+
+    #endregion
 }

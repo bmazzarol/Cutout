@@ -16,10 +16,19 @@ internal sealed record TemplateAttributeParts
 
     internal SyntaxList Syntaxes => _syntaxes;
 
-    public TemplateAttributeParts(string template, SyntaxList syntaxes)
+    /// <summary>
+    /// The node a failure inside this template is reported against when the
+    /// template has no file of its own to point into. For an inline template
+    /// that is the attribute argument; for a file backed one it is the method
+    /// declaration, and failures are located in the file instead.
+    /// </summary>
+    internal SyntaxNode Origin { get; }
+
+    internal TemplateAttributeParts(string template, SyntaxList syntaxes, SyntaxNode origin)
     {
         Template = template;
         _syntaxes = syntaxes;
+        Origin = origin;
     }
 
     /// <summary>
@@ -49,7 +58,7 @@ internal sealed record TemplateAttributeParts
                     var tokens = Lexer.Tokenize(text);
                     var tokensWithWsSuppressed = Lexer.ApplyWhitespaceSuppression(tokens);
                     var syntaxes = Parser.Parse(tokensWithWsSuppressed, text);
-                    return new TemplateAttributeParts(text, syntaxes);
+                    return new TemplateAttributeParts(text, syntaxes, origin);
                 }
                 catch (ParseException ex) when (path is not null && content is not null)
                 {

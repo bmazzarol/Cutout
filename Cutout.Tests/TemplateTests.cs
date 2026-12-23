@@ -188,8 +188,8 @@ public class TemplateTests
     [Fact(DisplayName = "Case6 produces the expected source")]
     public Task Case6a() =>
         """
-            [StringTemplate("this is a child part from {{ name }}")]
-            public static partial void ChildPart(this StringBuilder builder, string name);
+            [Template("this is a child part from {{ name }}")]
+            public static partial void childPart(this StringBuilder builder, string name);
 
             [FileTemplate]
             public static partial void TestWithFileTemplate(this StringBuilder builder, string name);

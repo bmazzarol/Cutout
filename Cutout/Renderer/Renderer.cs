@@ -192,6 +192,19 @@ internal static class Renderer
         bool includeWhitespaceReceiver
     )
     {
+        var resolution =
+            callStatement.Resolution
+            ?? throw new InvalidOperationException(
+                $"The call to {callStatement.Name} was not resolved before rendering."
+            );
+
+        // Only a Cutout template method grows the whitespace receiver
+        // overload, so only it can be handed the whitespace argument. A plain
+        // C# helper is called with the builder and the call's own arguments in
+        // both rendered variants.
+        var acceptsWhitespace = resolution.HasWhitespaceOverload;
+        var hasWhitespace = whitespace?.Length > 0 && acceptsWhitespace;
+
         writer.Write(callStatement.Name);
         writer.Write("(builder");
         if (!string.IsNullOrEmpty(callStatement.Arguments))
@@ -200,11 +213,10 @@ internal static class Renderer
             writer.Write(callStatement.Arguments);
         }
 
-        var hasWhitespace = whitespace?.Length > 0;
-        if (includeWhitespaceReceiver || hasWhitespace)
+        if ((includeWhitespaceReceiver && acceptsWhitespace) || hasWhitespace)
         {
             writer.Write(", ");
-            if (includeWhitespaceReceiver)
+            if (includeWhitespaceReceiver && acceptsWhitespace)
             {
                 writer.Write("whitespace");
                 if (hasWhitespace)

@@ -66,7 +66,30 @@ internal abstract record Syntax
 
     internal sealed record VarStatement(TokenList Assignment) : Syntax;
 
-    internal sealed record CallStatement(string Name, string Arguments) : Syntax;
+    /// <summary>
+    /// A <c>{% call %}</c> statement. The offsets locate the call inside the
+    /// template text so a resolution failure can be reported at the call itself
+    /// when the template lives in a file.
+    /// </summary>
+    internal sealed record CallStatement(string Name, string Arguments, int Start, int End) : Syntax
+    {
+        /// <summary>
+        /// What resolving the call target against the semantic model taught the
+        /// generator. Set when the template is built, read when it is emitted.
+        /// </summary>
+        internal ResolvedCall? Resolution { get; set; }
+    }
+
+    /// <summary>
+    /// The outcome of resolving a <c>{% call %}</c> target. A Cutout template
+    /// method is the only callee that grows a whitespace receiver overload, so
+    /// only it can be handed the <c>whitespace</c> argument.
+    /// </summary>
+    /// <param name="HasWhitespaceOverload">
+    /// True when the callee is a Cutout template method and therefore has a
+    /// generated whitespace receiver overload to receive the argument.
+    /// </param>
+    internal sealed record ResolvedCall(bool HasWhitespaceOverload);
 
     internal sealed record BreakStatement : Syntax
     {

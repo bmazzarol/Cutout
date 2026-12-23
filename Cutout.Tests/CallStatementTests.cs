@@ -44,6 +44,44 @@ public static partial class CallTemplates
             """
     )]
     public static partial void Case5(this StringBuilder builder, Product product);
+
+    // A plain C# helper, not a template: it appends straight into the builder,
+    // and Cutout calls it without allocating the string a string returning
+    // helper would hand back.
+    internal static void SafeName(StringBuilder builder, string name)
+    {
+        for (var i = 0; i < name.Length; i++)
+        {
+            var character = name[i];
+            builder.Append(char.IsLetterOrDigit(character) || character == '_' ? character : '_');
+        }
+    }
+
+    private const string CallExample6 = "class {% call SafeName(product.Title) %}";
+
+    [Template(CallExample6)]
+    public static partial void Case6(this StringBuilder builder, Product product);
+
+    private const string CallExample7 = """
+        An indented call,
+        ```
+            {% call SafeName(product.Title) %}
+        ```
+        """;
+
+    [Template(CallExample7)]
+    public static partial void Case7(this StringBuilder builder, Product product);
+
+    private const string CallExample8 =
+        "{% if useFirst %}{% call SafeName(first) %}{% else %}{% call SafeName(second) %}{% end %}";
+
+    [Template(CallExample8)]
+    public static partial void Case8(
+        this StringBuilder builder,
+        bool useFirst,
+        string first,
+        string second
+    );
 }
 
 public sealed class CallStatementTests
@@ -61,6 +99,9 @@ public sealed class CallStatementTests
         """
             [Template("Some text before {% call Case2(product) %}")]
             public static partial void Test(this StringBuilder builder, string product);
+
+            [Template("The product is {{ product }}")]
+            public static partial void Case2(this StringBuilder builder, string product);
             """.VerifyTemplate();
 
     [Fact(DisplayName = "A call argument with a comma inside an interpolation hole is preserved")]
@@ -68,6 +109,9 @@ public sealed class CallStatementTests
         """
             [Template("{% call Case2($\"{new { Value = \"a,b\" } }\") %}")]
             public static partial void Test(this StringBuilder builder);
+
+            [Template("The value is {{ value }}")]
+            public static partial void Case2(this StringBuilder builder, string value);
             """.VerifyTemplate();
 
     [Fact(DisplayName = "A call statement with leading whitespace can used")]
@@ -107,4 +151,105 @@ public sealed class CallStatementTests
             builder.ToString()
         );
     }
+
+    [Fact(DisplayName = "A plain C# helper can be called from a template")]
+    public void Case6()
+    {
+        var builder = new StringBuilder();
+        builder.Case6(new CallTemplates.Product("Awesome Shoes"));
+        Assert.Equal("class Awesome_Shoes", builder.ToString());
+    }
+
+    [Fact(
+        DisplayName = "A plain C# helper called with leading whitespace is not handed the whitespace"
+    )]
+    public void Case7()
+    {
+        var builder = new StringBuilder();
+        builder.Case7(new CallTemplates.Product("Awesome Shoes"));
+        Assert.Equal(
+            """
+            An indented call,
+            ```
+                Awesome_Shoes
+            ```
+            """,
+            builder.ToString()
+        );
+    }
+
+    [Fact(DisplayName = "A call nested in a conditional can be used")]
+    public void Case8()
+    {
+        var builder = new StringBuilder();
+        builder.Case8(true, "a b", "c d");
+        Assert.Equal("a_b", builder.ToString());
+
+        builder.Clear();
+        builder.Case8(false, "a b", "c-d");
+        Assert.Equal("c_d", builder.ToString());
+    }
+
+    [Fact(DisplayName = "Case6 produces the expected source")]
+    public Task Case6a() =>
+        """
+            [Template("class {% call SafeName(product) %}")]
+            public static partial void Test(this StringBuilder builder, string product);
+
+            internal static void SafeName(StringBuilder builder, string name)
+            {
+                builder.Append(name);
+            }
+            """.VerifyTemplate();
+
+    [Fact(
+        DisplayName = "A plain helper called with leading whitespace produces the expected source"
+    )]
+    public Task Case7a() =>
+        """
+            [Template(@"An indented call,
+            ```
+                {% call SafeName(product) %}
+            ```")]
+            public static partial void Test(this StringBuilder builder, string product);
+
+            internal static void SafeName(StringBuilder builder, string name)
+            {
+                builder.Append(name);
+            }
+            """.VerifyTemplate();
+
+    [Fact(DisplayName = "A user method with the probe's name does not break call resolution")]
+    public Task UserMethodNamedLikeProbeResolves() =>
+        """
+            [Template("hello {% call Helper(x) %}")]
+            public static partial void Test(this StringBuilder builder, string x);
+
+            internal static void Helper(StringBuilder builder, string x)
+            {
+                builder.Append(x);
+            }
+
+            // A user member that collides with the name Cutout gives its probe.
+            // Resolution finds the probe by its marker, not by the name.
+            internal static void __CutoutCallProbe() { }
+            """.VerifyTemplate();
+
+    [Fact(
+        DisplayName = "A template overload beside a same-named helper keeps the whitespace dispatch"
+    )]
+    public Task TemplateOverloadKeepsWhitespaceDispatch() =>
+        """
+            [Template(@"hello
+                {% call Foo(product) %}")]
+            public static partial void Test(this StringBuilder builder, string product);
+
+            [Template("the object is {{ value }}")]
+            public static partial void Foo(this StringBuilder builder, object value);
+
+            internal static void Foo(StringBuilder builder, string value)
+            {
+                builder.Append(value);
+            }
+            """.VerifyTemplate();
 }
