@@ -455,11 +455,10 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             "Template"
         );
 
-        if (shapeProblem is not null)
-        {
-            return shapeProblem;
-        }
-
+        // The shape check is a guard: it keeps the value the stage produced and
+        // fails with the located problem when the method is not the shape a
+        // template can be generated from. A stage that already failed passes
+        // through untouched, so the guard never double-reports.
         return FirebreakSemanticHelpers
             .GetDeclaredSymbol<IMethodSymbol>(
                 methodDeclarationSyntax,
@@ -467,6 +466,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 token,
                 MethodResolutionFailure
             )
+            .Guard(_ => shapeProblem)
             .FlatMap(methodSymbol =>
                 BuildTemplateDetailsFromSyntax(
                     ctx.SemanticModel,

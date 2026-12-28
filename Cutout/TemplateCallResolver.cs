@@ -115,16 +115,20 @@ internal static class TemplateCallResolver
                 ? null
                 : details.MethodDetails.MethodSymbol.Parameters[0].Type;
 
+        var probeModel = probe.Value.Model;
         var bodyStatements = probe.Value.Method.Body!.Statements;
-        for (var index = 0; index < probedCalls.Count; index++)
+
+        // Each probed call is an independent question, so every bad call is
+        // answered rather than only the first: Validate runs every guard and
+        // collects every failure they report.
+        GenerationError? CheckProbedCall(Syntax.CallStatement call, int index)
         {
-            var call = probedCalls[index];
             var invocation = (InvocationExpressionSyntax)
                 ((ExpressionStatementSyntax)bodyStatements[index]).Expression;
             var (method, error) = CheckCall(
                 call,
                 invocation,
-                probe.Value.Model,
+                probeModel,
                 token,
                 stringBuilderType,
                 ambientBuilderType,
@@ -133,16 +137,24 @@ internal static class TemplateCallResolver
                 origin
             );
 
-            if (error is not null)
+            if (error is null)
             {
-                errors.Add(error);
-                continue;
+                call.Resolution = new Syntax.ResolvedCall(HasWhitespaceOverload(method!));
             }
 
-            call.Resolution = new Syntax.ResolvedCall(HasWhitespaceOverload(method!));
+            return error;
         }
 
-        return errors.Count == 0 ? details : EquatableArray<GenerationError>.Create(errors);
+        var guards = probedCalls
+            .Select(
+                (call, index) =>
+                    new Func<TemplateMethodDetails, GenerationError?>(_ =>
+                        CheckProbedCall(call, index)
+                    )
+            )
+            .ToArray();
+
+        return FirebreakPipeline.Validate(details, guards);
     }
 
     private static IEnumerable<Syntax.CallStatement> EnumerateCalls(IReadOnlyList<Syntax> syntaxes)
