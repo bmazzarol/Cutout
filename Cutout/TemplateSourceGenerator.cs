@@ -459,23 +459,24 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         // fails with the located problem when the method is not the shape a
         // template can be generated from. A stage that already failed passes
         // through untouched, so the guard never double-reports.
-        return FirebreakSemanticHelpers
+        var resolved = FirebreakSemanticHelpers
             .GetDeclaredSymbol<IMethodSymbol>(
                 methodDeclarationSyntax,
                 ctx.SemanticModel,
                 token,
                 MethodResolutionFailure
             )
-            .Guard(_ => shapeProblem)
-            .FlatMap(methodSymbol =>
-                BuildTemplateDetailsFromSyntax(
-                    ctx.SemanticModel,
-                    methodDeclarationSyntax,
-                    methodSymbol,
-                    template: null,
-                    token
-                )
-            );
+            .Guard(_ => shapeProblem);
+
+        return from methodSymbol in resolved
+            from details in BuildTemplateDetailsFromSyntax(
+                ctx.SemanticModel,
+                methodDeclarationSyntax,
+                methodSymbol,
+                template: null,
+                token
+            )
+            select details;
     }
 
     private static Result<TemplateMethodDetails> BuildTemplateDetailsFromSyntax(
@@ -591,16 +592,17 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 ? (SyntaxNode)attribute.ArgumentList.Arguments[0]
                 : attribute;
 
-        return FirebreakAttributeHelpers
-            .GetConstantStringArgument(
-                attribute,
-                index: 0,
-                semanticModel,
-                token,
-                TemplateAttributeFailure
-            )
-            .Map(templateText => templateText ?? string.Empty)
-            .FlatMap(templateText => ParseTemplate(templateText, origin, methodDetails));
+        var constant = FirebreakAttributeHelpers.GetConstantStringArgument(
+            attribute,
+            index: 0,
+            semanticModel,
+            token,
+            TemplateAttributeFailure
+        );
+
+        return from templateText in constant
+            from parts in ParseTemplate(templateText ?? string.Empty, origin, methodDetails)
+            select parts;
     }
 
     private static Result<TemplateAttributeParts> ParseTemplate(
