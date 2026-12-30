@@ -680,7 +680,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         context.AddSourceOrReport(
             hintNames,
             $"{hintName}.g.cs",
-            FirebreakPipeline.Capture(
+            Result.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: false),
                 methodDetails.MethodDeclaration,
                 GeneratorFailure,
@@ -692,7 +692,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         context.AddSourceOrReport(
             hintNames,
             $"{hintName}.wsr.g.cs",
-            FirebreakPipeline.Capture(
+            Result.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: true),
                 methodDetails.MethodDeclaration,
                 GeneratorFailure,

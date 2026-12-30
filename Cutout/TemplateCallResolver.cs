@@ -154,7 +154,7 @@ internal static class TemplateCallResolver
             )
             .ToArray();
 
-        return FirebreakPipeline.Validate(details, guards);
+        return Result.Validate(details, guards);
     }
 
     private static IEnumerable<Syntax.CallStatement> EnumerateCalls(IReadOnlyList<Syntax> syntaxes)
