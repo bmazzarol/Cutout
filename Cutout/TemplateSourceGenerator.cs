@@ -249,7 +249,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         string attributeName
     )
     {
-        var attribute = FirebreakAttributeHelpers
+        var attribute = AttributeHelpers
             .AttributesOf(methodDeclaration)
             .FirstOrDefault(syntax =>
                 syntax.IsNamed(attributeName) || syntax.IsNamed($"{attributeName}Attribute")
@@ -459,7 +459,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         // fails with the located problem when the method is not the shape a
         // template can be generated from. A stage that already failed passes
         // through untouched, so the guard never double-reports.
-        var resolved = FirebreakSemanticHelpers
+        var resolved = SemanticHelpers
             .GetDeclaredSymbol<IMethodSymbol>(
                 methodDeclarationSyntax,
                 ctx.SemanticModel,
@@ -574,7 +574,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             );
         }
 
-        var attribute = FirebreakAttributeHelpers
+        var attribute = AttributeHelpers
             .AttributesOf(methodDeclarationSyntax)
             .FirstOrDefault(attributeSyntax =>
                 attributeSyntax.IsNamed("Template") || attributeSyntax.IsNamed("TemplateAttribute")
@@ -592,7 +592,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 ? (SyntaxNode)attribute.ArgumentList.Arguments[0]
                 : attribute;
 
-        var constant = FirebreakAttributeHelpers.GetConstantStringArgument(
+        var constant = AttributeHelpers.GetConstantStringArgument(
             attribute,
             index: 0,
             semanticModel,
