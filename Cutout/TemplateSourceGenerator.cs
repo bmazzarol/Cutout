@@ -1,7 +1,6 @@
 using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.Collections.Immutable;
-using System.Text;
 using Firebreak;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -21,112 +20,6 @@ namespace Cutout;
 #pragma warning restore RS1038
 public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 {
-    private const string DiagnosticCategory = "Cutout";
-
-    /// <summary>
-    /// The template could not be lexed or parsed.
-    /// </summary>
-    private static readonly DiagnosticDescriptor TemplateParseFailure = new DiagnosticDescriptor(
-        "CUTOUT001",
-        "Template parsing error",
-        "Failed to parse the template for {0}.{1}: {2}",
-        DiagnosticCategory,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true
-    );
-
-    /// <summary>
-    /// The template attribute is missing, has no argument, or the argument is
-    /// not a compile time constant.
-    /// </summary>
-    private static readonly DiagnosticDescriptor TemplateAttributeFailure =
-        new DiagnosticDescriptor(
-            "CUTOUT002",
-            "Template attribute error",
-            "The template attribute is not usable: {0}",
-            DiagnosticCategory,
-            DiagnosticSeverity.Error,
-            isEnabledByDefault: true
-        );
-
-    /// <summary>
-    /// The declared symbol of a template method could not be resolved.
-    /// </summary>
-    private static readonly DiagnosticDescriptor MethodResolutionFailure = new DiagnosticDescriptor(
-        "CUTOUT003",
-        "Template method resolution error",
-        "Could not resolve the method behind the template attribute",
-        DiagnosticCategory,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true
-    );
-
-    /// <summary>
-    /// A stage of the generator threw something it should not have.
-    /// </summary>
-    private static readonly DiagnosticDescriptor GeneratorFailure = new DiagnosticDescriptor(
-        "CUTOUT004",
-        "Generator failure",
-        "The Cutout generator failed while rendering {0}.{1}: {2}",
-        DiagnosticCategory,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true
-    );
-
-    /// <summary>
-    /// An additional file sets <c>template_method</c> to a method that is not
-    /// decorated with <c>FileTemplateAttribute</c>.
-    /// </summary>
-    private static readonly DiagnosticDescriptor TemplateConfigFailure = new DiagnosticDescriptor(
-        "CUTOUT005",
-        "Template configuration error",
-        "{0}",
-        DiagnosticCategory,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true
-    );
-
-    /// <summary>
-    /// A method decorated with <c>FileTemplateAttribute</c> has no additional
-    /// file configured to supply its template.
-    /// </summary>
-    private static readonly DiagnosticDescriptor MissingTemplateFile = new DiagnosticDescriptor(
-        "CUTOUT006",
-        "Missing template file",
-        "{0}",
-        DiagnosticCategory,
-        DiagnosticSeverity.Warning,
-        isEnabledByDefault: true
-    );
-
-    /// <summary>
-    /// A method decorated with a Cutout template attribute is not the shape a
-    /// template can be generated from.
-    /// </summary>
-    private static readonly DiagnosticDescriptor TemplateMethodShapeFailure =
-        new DiagnosticDescriptor(
-            "CUTOUT007",
-            "Template attribute on a method that cannot be a template",
-            "{0}",
-            DiagnosticCategory,
-            DiagnosticSeverity.Error,
-            isEnabledByDefault: true
-        );
-
-    /// <summary>
-    /// A <c>{% call %}</c> statement names a target a template cannot call:
-    /// the name resolves to nothing, to something that is not a method, or to
-    /// a method that is not static or does not take the builder first.
-    /// </summary>
-    internal static readonly DiagnosticDescriptor TemplateCallFailure = new DiagnosticDescriptor(
-        "CUTOUT008",
-        "Template call error",
-        "{0}",
-        DiagnosticCategory,
-        DiagnosticSeverity.Error,
-        isEnabledByDefault: true
-    );
-
     /// <inheritdoc />
     public void Initialize(IncrementalGeneratorInitializationContext context)
     {
@@ -171,7 +64,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 
         context.RegisterSourceOutput(
             allTemplates,
-            (ctx, templates) => GenerateTemplates(ctx, templates.Item1, templates.Item2)
+            (ctx, templates) => GenerateTemplates(ctx, templates.Left, templates.Right)
         );
     }
 
@@ -235,7 +128,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
         const string shape =
             "a Cutout template is a static void partial method whose first parameter is this";
 
-        return TemplateMethodShapeFailure.Fail(
+        return Descriptors.TemplateMethodShapeFailure.Fail(
             $"{name} is decorated with [{attributeName}], but {shape}: {reason}",
             TemplateAttributeNode(methodDeclaration, attributeName)
         );
@@ -298,7 +191,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 // the additional file has no syntax tree, so the squiggle goes
                 // on the option line that named the missing method
                 yield return GenerationError.AtValue(
-                    TemplateConfigFailure,
+                    Descriptors.TemplateConfigFailure,
                     UnmatchedTemplateFile(
                         file.Path,
                         method,
@@ -339,7 +232,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 continue;
             }
 
-            yield return MissingTemplateFile.Fail(
+            yield return Descriptors.MissingTemplateFile.Fail(
                 $"{entry.Name} is decorated with [FileTemplateAttribute] but no additional file has template_method set to it",
                 entry.Context.MethodDeclaration
             );
@@ -464,7 +357,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
                 methodDeclarationSyntax,
                 ctx.SemanticModel,
                 token,
-                MethodResolutionFailure
+                Descriptors.MethodResolutionFailure
             )
             .Guard(_ => shapeProblem);
 
@@ -582,7 +475,10 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 
         if (attribute is null)
         {
-            return TemplateAttributeFailure.Fail("no template argument", methodDeclarationSyntax);
+            return Descriptors.TemplateAttributeFailure.Fail(
+                "no template argument",
+                methodDeclarationSyntax
+            );
         }
 
         // squiggling the template literal is more useful than squiggling the
@@ -597,7 +493,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             index: 0,
             semanticModel,
             token,
-            TemplateAttributeFailure
+            Descriptors.TemplateAttributeFailure
         );
 
         return from templateText in constant
@@ -617,7 +513,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             template,
             origin,
             methodDetails,
-            TemplateParseFailure,
+            Descriptors.TemplateParseFailure,
             path,
             content
         );
@@ -683,7 +579,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             Result.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: false),
                 methodDetails.MethodDeclaration,
-                GeneratorFailure,
+                Descriptors.GeneratorFailure,
                 messageArgs
             ),
             methodDetails.MethodDeclaration
@@ -695,7 +591,7 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             Result.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: true),
                 methodDetails.MethodDeclaration,
-                GeneratorFailure,
+                Descriptors.GeneratorFailure,
                 messageArgs
             ),
             methodDetails.MethodDeclaration

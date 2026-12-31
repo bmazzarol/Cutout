@@ -523,12 +523,12 @@ internal static class TemplateCallResolver
         // failure lands on.
         return templatePath is not null && templateContent is not null
             ? GenerationError.AtFile(
-                TemplateSourceGenerator.TemplateCallFailure,
+                Descriptors.TemplateCallFailure,
                 message,
                 templatePath,
                 templateContent,
                 new TextSpan(call.Start, Math.Max(call.End - call.Start + 1, 1))
             )
-            : GenerationError.At(TemplateSourceGenerator.TemplateCallFailure, message, origin);
+            : GenerationError.At(Descriptors.TemplateCallFailure, message, origin);
     }
 }
