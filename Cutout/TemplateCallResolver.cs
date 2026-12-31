@@ -15,13 +15,13 @@ namespace Cutout;
 /// against the semantic model of the template method.
 /// </summary>
 /// <remarks>
-/// A call target may be any static method whose first parameter is the builder
+/// A call target may be any static method whose first parameter is a builder
 /// the template writes into, not only a Cutout template method. The resolver
 /// probes each call as the exact invocation the renderer emits, inside a copy
 /// of the template method's containing type, so a call that binds in the probe
 /// binds in the generated file too. A Cutout template method is the only callee
 /// that grows a whitespace receiver overload, so only it can be handed the
-/// <c>whitespace</c> argument; a plain helper is called with the builder and
+/// <c>whitespace</c> argument; a plain helper is called with the receiver and
 /// the call's own arguments in both rendered variants. A target that cannot be
 /// resolved is reported as a located CUTOUT008 instead of being emitted as a
 /// call the consumer's compiler rejects with CS1501.

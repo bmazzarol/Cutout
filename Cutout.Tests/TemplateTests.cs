@@ -265,7 +265,7 @@ public class TemplateTests
                 )
         );
 
-    private class TestAnalyzerConfigOptionsProvider(string methodName)
+    private sealed class TestAnalyzerConfigOptionsProvider(string methodName)
         : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
