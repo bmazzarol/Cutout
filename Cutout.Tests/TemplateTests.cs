@@ -249,7 +249,7 @@ public class TemplateTests
     {
         var sb = new StringBuilder();
         sb.RenamedFileReceiver("Ben");
-        Assert.Equal("# Renamed Ben", sb.ToString());
+        Assert.Equal("# Renamed Ben\n", sb.ToString());
     }
 
     [Fact(DisplayName = "Case8 produces the expected source")]
