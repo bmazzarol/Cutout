@@ -221,8 +221,8 @@ internal static class Renderer
 
         // Only a Cutout template method grows the whitespace receiver
         // overload, so only it can be handed the whitespace argument. A plain
-        // C# helper is called with the builder and the call's own arguments in
-        // both rendered variants.
+        // C# helper is called with the receiver and the call's own arguments
+        // in both rendered variants.
         var acceptsWhitespace = resolution.HasWhitespaceOverload;
         var hasWhitespace = whitespace?.Length > 0 && acceptsWhitespace;
 

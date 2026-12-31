@@ -112,10 +112,9 @@ internal static class TemplateCallResolver
         }
 
         var stringBuilderType = semanticModel.Compilation.GetTypeByMetadataName(BuilderTypeDisplay);
-        var ambientBuilderType =
-            details.MethodDetails.MethodSymbol.Parameters.Length == 0
-                ? null
-                : details.MethodDetails.MethodSymbol.Parameters[0].Type;
+        // The shape check guarantees a this parameter is declared first, so
+        // the receiver is always the first parameter here.
+        var ambientBuilderType = details.MethodDetails.MethodSymbol.Parameters[0].Type;
 
         var probeModel = probe.Value.Model;
         var bodyStatements = probe.Value.Method.Body!.Statements;
