@@ -53,6 +53,15 @@ public static partial class Examples
 
     [FileTemplate]
     public static partial void TestWithFileTemplate(this StringBuilder builder, string name);
+
+    // A receiver named anything other than builder used to generate a body
+    // writing to builder, which failed with CS8801 when an unrelated local
+    // of that name was in scope.
+    [Template("Hello, {{ name }}!")]
+    public static partial void RenamedReceiver(this StringBuilder sb, string name);
+
+    [FileTemplate]
+    public static partial void RenamedFileReceiver(this StringBuilder sb, string name);
 }
 
 public class TemplateTests
@@ -216,27 +225,64 @@ public class TemplateTests
             ],
             generatorDriver =>
                 generatorDriver.WithUpdatedAnalyzerConfigOptions(
-                    new TestAnalyzerConfigOptionsProvider()
+                    new TestAnalyzerConfigOptionsProvider("Test.TestWithFileTemplate")
                 )
         );
 
-    private class TestAnalyzerConfigOptionsProvider : AnalyzerConfigOptionsProvider
+    [Fact(DisplayName = "A receiver parameter named other than builder renders into it")]
+    public void Case7()
+    {
+        var sb = new StringBuilder();
+        sb.RenamedReceiver("world");
+        Assert.Equal("Hello, world!", sb.ToString());
+    }
+
+    [Fact(DisplayName = "Case7 produces the expected source")]
+    public Task Case7a() =>
+        """
+            [Template("Hello, {{ name }}!")]
+            public static partial void RenamedReceiver(this StringBuilder sb, string name);
+            """.VerifyTemplate();
+
+    [Fact(DisplayName = "A file template with a receiver named other than builder renders into it")]
+    public void Case8()
+    {
+        var sb = new StringBuilder();
+        sb.RenamedFileReceiver("Ben");
+        Assert.Equal("# Renamed Ben\n", sb.ToString());
+    }
+
+    [Fact(DisplayName = "Case8 produces the expected source")]
+    public Task Case8a() =>
+        """
+            [FileTemplate]
+            public static partial void RenamedFileReceiver(this StringBuilder sb, string name);
+            """.VerifyTemplate(
+            [new TestAdditionalFile("renamed.txt", SourceText.From("# Renamed {{ name }}"))],
+            generatorDriver =>
+                generatorDriver.WithUpdatedAnalyzerConfigOptions(
+                    new TestAnalyzerConfigOptionsProvider("Test.RenamedFileReceiver")
+                )
+        );
+
+    private sealed class TestAnalyzerConfigOptionsProvider(string methodName)
+        : AnalyzerConfigOptionsProvider
     {
         public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) =>
             throw new NotSupportedException();
 
         public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) =>
-            new TestAnalyzerConfigOptions();
+            new TestAnalyzerConfigOptions(methodName);
 
         public override AnalyzerConfigOptions GlobalOptions => throw new NotSupportedException();
 
-        private class TestAnalyzerConfigOptions : AnalyzerConfigOptions
+        private sealed class TestAnalyzerConfigOptions(string methodName) : AnalyzerConfigOptions
         {
             public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
             {
                 if (string.Equals(key, "template_method", StringComparison.Ordinal))
                 {
-                    value = "Test.TestWithFileTemplate";
+                    value = methodName;
                     return true;
                 }
 

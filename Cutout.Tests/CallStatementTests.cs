@@ -252,4 +252,20 @@ public sealed class CallStatementTests
                 builder.Append(value);
             }
             """.VerifyTemplate();
+
+    [Fact(
+        DisplayName = "A call from a template method whose receiver is named other than builder resolves"
+    )]
+    public Task RenamedReceiverCallResolves() =>
+        """
+            [Template("hello {% call Helper(x) %}")]
+            public static partial void Test(this StringBuilder sb, string x);
+
+            // The helper keeps its own parameter name; only the receiver
+            // parameter of the template method carries the author's name.
+            internal static void Helper(StringBuilder builder, string x)
+            {
+                builder.Append(x);
+            }
+            """.VerifyTemplate();
 }

@@ -15,13 +15,13 @@ namespace Cutout;
 /// against the semantic model of the template method.
 /// </summary>
 /// <remarks>
-/// A call target may be any static method whose first parameter is the builder
+/// A call target may be any static method whose first parameter is a builder
 /// the template writes into, not only a Cutout template method. The resolver
 /// probes each call as the exact invocation the renderer emits, inside a copy
 /// of the template method's containing type, so a call that binds in the probe
 /// binds in the generated file too. A Cutout template method is the only callee
 /// that grows a whitespace receiver overload, so only it can be handed the
-/// <c>whitespace</c> argument; a plain helper is called with the builder and
+/// <c>whitespace</c> argument; a plain helper is called with the receiver and
 /// the call's own arguments in both rendered variants. A target that cannot be
 /// resolved is reported as a located CUTOUT008 instead of being emitted as a
 /// call the consumer's compiler rejects with CS1501.
@@ -57,13 +57,15 @@ internal static class TemplateCallResolver
         var errors = new List<GenerationError>();
 
         // Each call is probed as the invocation the renderer emits: the
-        // receiver, then the call's own arguments verbatim.
+        // receiver under the name the author declared, then the call's own
+        // arguments verbatim.
+        var receiverName = details.MethodDetails.ReceiverName;
         var probeStatements = new List<ExpressionStatementSyntax>();
         var probedCalls = new List<Syntax.CallStatement>();
         foreach (var call in calls)
         {
             var argumentList =
-                call.Arguments.Length == 0 ? "builder" : "builder, " + call.Arguments;
+                call.Arguments.Length == 0 ? receiverName : receiverName + ", " + call.Arguments;
             var parsed = SyntaxFactory.ParseStatement(call.Name + "(" + argumentList + ");");
 
             if (
@@ -110,10 +112,9 @@ internal static class TemplateCallResolver
         }
 
         var stringBuilderType = semanticModel.Compilation.GetTypeByMetadataName(BuilderTypeDisplay);
-        var ambientBuilderType =
-            details.MethodDetails.MethodSymbol.Parameters.Length == 0
-                ? null
-                : details.MethodDetails.MethodSymbol.Parameters[0].Type;
+        // The shape check guarantees a this parameter is declared first, so
+        // the receiver is always the first parameter here.
+        var ambientBuilderType = details.MethodDetails.MethodSymbol.Parameters[0].Type;
 
         var probeModel = probe.Value.Model;
         var bodyStatements = probe.Value.Method.Body!.Statements;

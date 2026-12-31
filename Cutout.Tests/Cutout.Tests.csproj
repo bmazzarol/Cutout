@@ -42,5 +42,6 @@
   </ItemGroup>
   <ItemGroup>
     <AdditionalFiles Include="test-template.md" />
+    <AdditionalFiles Include="renamed-file-template.md" />
   </ItemGroup>
 </Project>
