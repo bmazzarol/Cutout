@@ -50,7 +50,7 @@ internal sealed record TemplateAttributeParts
             methodDetails.Name ?? string.Empty
         );
 
-        return FirebreakPipeline.Capture(
+        return Result.Capture(
             () =>
             {
                 try
