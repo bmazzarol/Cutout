@@ -57,13 +57,15 @@ internal static class TemplateCallResolver
         var errors = new List<GenerationError>();
 
         // Each call is probed as the invocation the renderer emits: the
-        // receiver, then the call's own arguments verbatim.
+        // receiver under the name the author declared, then the call's own
+        // arguments verbatim.
+        var receiverName = details.MethodDetails.ReceiverName;
         var probeStatements = new List<ExpressionStatementSyntax>();
         var probedCalls = new List<Syntax.CallStatement>();
         foreach (var call in calls)
         {
             var argumentList =
-                call.Arguments.Length == 0 ? "builder" : "builder, " + call.Arguments;
+                call.Arguments.Length == 0 ? receiverName : receiverName + ", " + call.Arguments;
             var parsed = SyntaxFactory.ParseStatement(call.Name + "(" + argumentList + ");");
 
             if (

@@ -95,11 +95,18 @@ public sealed partial class TemplateSourceGenerator
             return;
         }
 
+        var receiverName = model.MethodDetails.ReceiverName;
         Syntax? lastSyntax = null;
         for (var i = 0; i < model.AttributeDetails.Syntaxes.Count; i++)
         {
             var syntax = model.AttributeDetails.Syntaxes[i];
-            writer.WriteSyntax(template, syntax, lastSyntax, includeWhitespaceReceiver);
+            writer.WriteSyntax(
+                template,
+                receiverName,
+                syntax,
+                lastSyntax,
+                includeWhitespaceReceiver
+            );
             lastSyntax = syntax;
         }
     }

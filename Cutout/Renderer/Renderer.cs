@@ -7,6 +7,7 @@ internal static class Renderer
     internal static void WriteSyntax(
         this IndentedTextWriter writer,
         string template,
+        string receiverName,
         Syntax syntax,
         Syntax? lastSyntax,
         bool includeWhitespaceReceiver
@@ -22,6 +23,7 @@ internal static class Renderer
                     lastSyntax is Syntax.RawText rt && rt.TryGetLeadingWhitespace(out var wst)
                         ? wst?.ToSpan(template).ToString()
                         : null,
+                    receiverName,
                     callStatement,
                     includeWhitespaceReceiver
                 );
@@ -29,6 +31,7 @@ internal static class Renderer
             case Syntax.IfStatement ifStatement:
                 writer.WriteConditionalStatement(
                     template,
+                    receiverName,
                     ifStatement,
                     "if (",
                     includeWhitespaceReceiver
@@ -38,6 +41,7 @@ internal static class Renderer
                 {
                     writer.WriteConditionalStatement(
                         template,
+                        receiverName,
                         ifStatementElseIf,
                         "else if (",
                         includeWhitespaceReceiver
@@ -49,6 +53,7 @@ internal static class Renderer
                     writer.WriteLine("else");
                     writer.WriteExpressions(
                         template,
+                        receiverName,
                         ifStatement.Else.Expressions,
                         includeWhitespaceReceiver
                     );
@@ -58,6 +63,7 @@ internal static class Renderer
             case Syntax.ForStatement forStatement:
                 writer.WriteConditionalStatement(
                     template,
+                    receiverName,
                     forStatement,
                     "for (var ",
                     includeWhitespaceReceiver
@@ -66,6 +72,7 @@ internal static class Renderer
             case Syntax.ForeachStatement foreachStatement:
                 writer.WriteConditionalStatement(
                     template,
+                    receiverName,
                     foreachStatement,
                     "foreach (var ",
                     includeWhitespaceReceiver
@@ -74,6 +81,7 @@ internal static class Renderer
             case Syntax.WhileStatement whileStatement:
                 writer.WriteConditionalStatement(
                     template,
+                    receiverName,
                     whileStatement,
                     "while (",
                     includeWhitespaceReceiver
@@ -89,11 +97,12 @@ internal static class Renderer
                 writer.WriteLine("return;");
                 break;
             case Syntax.RawText rawText:
-                writer.WriteRawText(template, rawText, includeWhitespaceReceiver);
+                writer.WriteRawText(template, receiverName, rawText, includeWhitespaceReceiver);
                 break;
             case Syntax.RenderableExpression renderableExpression:
                 writer.WriteRenderableExpression(
                     template,
+                    receiverName,
                     renderableExpression,
                     includeWhitespaceReceiver
                 );
@@ -104,6 +113,7 @@ internal static class Renderer
     private static void WriteRawText(
         this IndentedTextWriter writer,
         string template,
+        string receiverName,
         Syntax.RawText rawText,
         bool includeWhitespaceReceiver
     )
@@ -111,13 +121,13 @@ internal static class Renderer
         var renderable = rawText.Value.ToString(template).Replace("\"", "\"\"");
         if (includeWhitespaceReceiver && rawText.ContainsNewLine)
         {
-            writer.Write("builder.Append(Cutout.RenderUtilities.ApplyExtraWhitespace(@\"");
+            writer.Write($"{receiverName}.Append(Cutout.RenderUtilities.ApplyExtraWhitespace(@\"");
             writer.Write(renderable);
             writer.WriteLine("\", whitespace));");
         }
         else
         {
-            writer.Write("builder.Append(@\"");
+            writer.Write($"{receiverName}.Append(@\"");
             writer.Write(renderable);
             writer.WriteLine("\");");
         }
@@ -126,6 +136,7 @@ internal static class Renderer
     private static void WriteRenderableExpression(
         this IndentedTextWriter writer,
         string template,
+        string receiverName,
         Syntax.RenderableExpression renderableExpression,
         bool includeWhitespaceReceiver
     )
@@ -133,13 +144,13 @@ internal static class Renderer
         var renderable = renderableExpression.Value.ToString(template);
         if (includeWhitespaceReceiver)
         {
-            writer.Write("builder.Append(Cutout.RenderUtilities.ApplyExtraWhitespace(");
+            writer.Write($"{receiverName}.Append(Cutout.RenderUtilities.ApplyExtraWhitespace(");
             writer.Write(renderable);
             writer.WriteLine(", whitespace));");
         }
         else
         {
-            writer.Write("builder.Append(");
+            writer.Write($"{receiverName}.Append(");
             writer.Write(renderable);
             writer.WriteLine(");");
         }
@@ -148,6 +159,7 @@ internal static class Renderer
     private static void WriteExpressions(
         this IndentedTextWriter writer,
         string template,
+        string receiverName,
         IReadOnlyList<Syntax> expressions,
         bool includeWhitespaceReceiver
     )
@@ -161,6 +173,7 @@ internal static class Renderer
                 WriteSyntax(
                     writer,
                     template,
+                    receiverName,
                     syntax,
                     lastSyntax: i < expressions.Count - 1 ? expressions[i + 1] : null,
                     includeWhitespaceReceiver
@@ -173,6 +186,7 @@ internal static class Renderer
     private static void WriteConditionalStatement(
         this IndentedTextWriter writer,
         string template,
+        string receiverName,
         Syntax.ConditionalStatement forStatement,
         string conditionalPrefix,
         bool includeWhitespaceReceiver
@@ -182,12 +196,19 @@ internal static class Renderer
         writer.Write(forStatement.Condition.ToString(template));
         writer.WriteLine(")");
 
-        WriteExpressions(writer, template, forStatement.Expressions, includeWhitespaceReceiver);
+        WriteExpressions(
+            writer,
+            template,
+            receiverName,
+            forStatement.Expressions,
+            includeWhitespaceReceiver
+        );
     }
 
     private static void WriteCallStatement(
         this IndentedTextWriter writer,
         string? whitespace,
+        string receiverName,
         Syntax.CallStatement callStatement,
         bool includeWhitespaceReceiver
     )
@@ -206,7 +227,7 @@ internal static class Renderer
         var hasWhitespace = whitespace?.Length > 0 && acceptsWhitespace;
 
         writer.Write(callStatement.Name);
-        writer.Write("(builder");
+        writer.Write($"({receiverName}");
         if (!string.IsNullOrEmpty(callStatement.Arguments))
         {
             writer.Write(", ");

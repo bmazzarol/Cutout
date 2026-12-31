@@ -53,6 +53,12 @@ public static partial class Examples
 
     [FileTemplate]
     public static partial void TestWithFileTemplate(this StringBuilder builder, string name);
+
+    // A receiver named anything other than builder used to generate a body
+    // writing to builder, which failed with CS8801 when an unrelated local
+    // of that name was in scope.
+    [Template("Hello, {{ name }}!")]
+    public static partial void RenamedReceiver(this StringBuilder sb, string name);
 }
 
 public class TemplateTests
@@ -219,6 +225,21 @@ public class TemplateTests
                     new TestAnalyzerConfigOptionsProvider()
                 )
         );
+
+    [Fact(DisplayName = "A receiver parameter named other than builder renders into it")]
+    public void Case7()
+    {
+        var sb = new StringBuilder();
+        sb.RenamedReceiver("world");
+        Assert.Equal("Hello, world!", sb.ToString());
+    }
+
+    [Fact(DisplayName = "Case7 produces the expected source")]
+    public Task Case7a() =>
+        """
+            [Template("Hello, {{ name }}!")]
+            public static partial void RenamedReceiver(this StringBuilder sb, string name);
+            """.VerifyTemplate();
 
     private class TestAnalyzerConfigOptionsProvider : AnalyzerConfigOptionsProvider
     {
