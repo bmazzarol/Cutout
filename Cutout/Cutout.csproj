@@ -14,6 +14,15 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <NoWarn>RS1035;MA0037</NoWarn>
   </PropertyGroup>
+  <!--
+    The render detective is test-only instrumentation that counts rendered
+    templates. Cutout.Tests turns it on through its project reference, so no
+    other build defines CUTOUT_DETECTIVE and the shipped generator carries
+    none of the plumbing.
+  -->
+  <PropertyGroup Condition="'$(CutoutDetective)' == 'true'">
+    <DefineConstants>$(DefineConstants);CUTOUT_DETECTIVE</DefineConstants>
+  </PropertyGroup>
   <!-- This ensures the library will be packaged as a source generator when we use `dotnet pack` -->
   <ItemGroup>
     <None
