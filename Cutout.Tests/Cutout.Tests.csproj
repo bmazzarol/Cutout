@@ -17,7 +17,14 @@
       Include="..\Cutout\Cutout.csproj"
       OutputItemType="Analyzer"
       ReferenceOutputAssembly="true"
-    />
+    >
+      <!--
+        Compiles the generator with the render detective for this project
+        only, so the invalidation tests can count renders while every other
+        consumer builds the generator without it.
+      -->
+      <Properties>CutoutDetective=true</Properties>
+    </ProjectReference>
     <!--
       Roslyn needs every assembly the generator depends on as an analyzer
       reference, otherwise the generator fails to initialise.

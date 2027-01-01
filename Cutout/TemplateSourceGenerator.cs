@@ -1,6 +1,7 @@
 using System.CodeDom.Compiler;
 using System.Collections.Generic;
 using System.Collections.Immutable;
+using System.Text;
 using Firebreak;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -55,17 +56,17 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
 
         // Both kinds of template come out of the same generator, so a name
         // claimed by an inline template has to be seen by a file backed one.
-        // Roslyn rejects a duplicate hint name across the outputs of a
-        // generator, so the collision is claimed here rather than left to the
-        // driver to crash on.
-        var allTemplates = attributeTemplateProvider
+        // The claim travels as a value rather than accumulated state: one
+        // cheap pass decides which template owns each hint name, and the
+        // per-element registration below lets the driver skip every template
+        // whose value did not change between runs. One changed template
+        // therefore re-renders that template alone.
+        var claimedTemplates = attributeTemplateProvider
             .Collect()
-            .Combine(fileTemplateProvider.Collect());
+            .Combine(fileTemplateProvider.Collect())
+            .SelectMany((pair, _) => ClaimHintNames(pair.Left, pair.Right));
 
-        context.RegisterSourceOutput(
-            allTemplates,
-            (ctx, templates) => GenerateTemplates(ctx, templates.Left, templates.Right)
-        );
+        context.RegisterSourceOutput(claimedTemplates, GenerateTemplate);
     }
 
     /// <summary>
@@ -520,61 +521,100 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
     }
 
     /// <summary>
-    /// Emits every template built in this pass. The hint names are claimed per
-    /// pass, so two template methods that render to the same file name are
-    /// reported instead of crashing the generator.
+    /// A template paired with the hint-name claim the combined pass gave it.
+    /// The first template in declaration order owns the name; every later
+    /// template rendering to the same file reports a duplicate instead of
+    /// crashing the driver with AD0001.
     /// </summary>
-    private static void GenerateTemplates(
-        SourceProductionContext context,
+    private sealed record ClaimedTemplate(Result<TemplateMethodDetails> Template, bool OwnsHintName)
+    {
+        /// <summary>
+        /// The file stem both rendered files derive from. Readable only when
+        /// <see cref="Template" /> is an <c>Ok</c>, which is the only state a
+        /// claim is consulted in.
+        /// </summary>
+        internal string HintName
+        {
+            get
+            {
+                var details = Template.Unwrap();
+                return $"{details.ClassDetails.Name}.{details.MethodDetails.Name}";
+            }
+        }
+    }
+
+    /// <summary>
+    /// Hands each template its claim, inline templates first and in
+    /// declaration order within each kind, which is the order the combined
+    /// emission pass claimed in. The scan is scalar work over hint names; it
+    /// re-runs when any template changes, and only the render it guards is
+    /// per-template.
+    /// </summary>
+    private static ImmutableArray<ClaimedTemplate> ClaimHintNames(
         ImmutableArray<Result<TemplateMethodDetails>> attributeTemplates,
         ImmutableArray<Result<TemplateMethodDetails>> fileTemplates
     )
     {
-        // one registry for the whole pass: inline templates and file backed
-        // templates render into the same set of files
-        var hintNames = new HintNameRegistry();
+        var claimed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var templates = new List<ClaimedTemplate>(attributeTemplates.Length + fileTemplates.Length);
 
-        foreach (var result in attributeTemplates)
+        foreach (var template in attributeTemplates.Concat(fileTemplates))
         {
-            GenerateTemplate(context, hintNames, result);
+            templates.Add(Claim(template, claimed));
         }
 
-        foreach (var result in fileTemplates)
-        {
-            GenerateTemplate(context, hintNames, result);
-        }
+        return templates.ToImmutableArray();
     }
 
-    private static void GenerateTemplate(
-        SourceProductionContext context,
-        HintNameRegistry hintNames,
-        Result<TemplateMethodDetails> result
+    private static ClaimedTemplate Claim(
+        Result<TemplateMethodDetails> template,
+        HashSet<string> claimed
     )
     {
-        if (result.Try(out var details))
+        if (!template.Try(out var details))
         {
-            EmitTemplate(context, hintNames, details);
+            return new ClaimedTemplate(template, false);
+        }
+
+        var hintName = $"{details.ClassDetails.Name}.{details.MethodDetails.Name}";
+        return new ClaimedTemplate(template, claimed.Add(hintName));
+    }
+
+#pragma warning disable S2325
+    // Instance-shaped only because the detective build hands it something to
+    // observe with; the flag-off build has no instance state and the analyzer
+    // would otherwise insist on making it static.
+    private void GenerateTemplate(SourceProductionContext context, ClaimedTemplate claimed)
+    {
+        if (claimed.Template.Try(out var details))
+        {
+#if CUTOUT_DETECTIVE
+            _detective?.Observe(claimed.HintName);
+#endif
+            EmitTemplate(context, claimed, details);
             return;
         }
 
-        context.ReportDiagnostics(result);
+        context.ReportDiagnostics(claimed.Template);
     }
+#pragma warning restore S2325
 
     private static void EmitTemplate(
         SourceProductionContext context,
-        HintNameRegistry hintNames,
+        ClaimedTemplate claimed,
         TemplateMethodDetails details
     )
     {
         var methodDetails = details.MethodDetails;
-        var hintName = $"{details.ClassDetails.Name}.{methodDetails.Name}";
+        var hintName = claimed.HintName;
         var messageArgs = ImmutableArray.Create(
             methodDetails.ClassName,
             methodDetails.Name ?? string.Empty
         );
 
-        context.AddSourceOrReport(
-            hintNames,
+        EmitSource(
+            context,
+            claimed,
             $"{hintName}.g.cs",
             Result.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: false),
@@ -585,8 +625,9 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             methodDetails.MethodDeclaration
         );
 
-        context.AddSourceOrReport(
-            hintNames,
+        EmitSource(
+            context,
+            claimed,
             $"{hintName}.wsr.g.cs",
             Result.Capture(
                 () => RenderTemplateMethod(details, includeWhitespaceReceiver: true),
@@ -596,6 +637,39 @@ public sealed partial class TemplateSourceGenerator : IIncrementalGenerator
             ),
             methodDetails.MethodDeclaration
         );
+    }
+
+    private static void EmitSource(
+        SourceProductionContext context,
+        ClaimedTemplate claimed,
+        string hintName,
+        Result<string> source,
+        SyntaxNode origin
+    )
+    {
+        if (source.IsErr)
+        {
+            context.ReportDiagnostics(source);
+            return;
+        }
+
+        var text = source.Unwrap();
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        if (!claimed.OwnsHintName)
+        {
+            context.ReportDiagnostic(
+                GenerationError
+                    .AtFormat(Firebreak.Descriptors.DuplicateHintName, origin, hintName)
+                    .ToDiagnostic()
+            );
+            return;
+        }
+
+        context.AddSource(hintName, SourceText.From(text, Encoding.UTF8));
     }
 
     private static string RenderTemplateMethod(
